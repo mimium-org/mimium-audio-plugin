@@ -1,5 +1,5 @@
 use crate::notes::NoteBank;
-use crate::params::{KnobBank, KNOB_COUNT};
+use crate::params::{scale, KnobBank, KnobRange, KNOB_COUNT};
 use base64::Engine;
 use mimium_lang::compiler::{EvalStage, IoChannelInfo};
 use mimium_lang::interner::ToSymbol;
@@ -59,6 +59,7 @@ pub(crate) struct PreparedProgram {
     ext_fns: Vec<ExtFunTypeInfo>,
     wasm_plugin_fns: Option<WasmPluginFnMap>,
     pub(crate) resolved_knob_names: [String; KNOB_COUNT],
+    pub(crate) resolved_knob_ranges: [KnobRange; KNOB_COUNT],
 }
 
 pub(crate) struct CompileTaskResult {
@@ -177,6 +178,11 @@ fn compile_program_subprocess(
         .try_into()
         .map_err(|_| "invalid worker knob name count".to_string())?;
 
+    let resolved_knob_ranges = response
+        .resolved_knob_ranges
+        .try_into()
+        .map_err(|_| "invalid worker knob range count".to_string())?;
+
     Ok(PreparedProgram {
         wasm_bytes: base64::engine::general_purpose::STANDARD
             .decode(wasm_base64)
@@ -185,6 +191,7 @@ fn compile_program_subprocess(
         ext_fns: decode_ext_fns(&response.ext_fns),
         wasm_plugin_fns: Some(make_wasm_plugin_fns(knobs)),
         resolved_knob_names,
+        resolved_knob_ranges,
     })
 }
 
@@ -382,8 +389,10 @@ fn make_wasm_plugin_fns(knobs: Arc<KnobBank>) -> WasmPluginFnMap {
     map.insert(
         "__get_slider".to_string(),
         Arc::new(move |args: &[f64]| {
-            let index = args.first().copied().unwrap_or_default() as usize;
-            Some(knobs.value(index))
+            let &[index, min, max] = args else {
+                return None;
+            };
+            Some(scale(knobs.value(index as usize), min, max))
         }) as WasmPluginFn,
     );
     map
@@ -530,6 +539,7 @@ struct WorkerCompileResponse {
     io_channels: Option<SerializableIoChannelInfo>,
     ext_fns: Vec<SerializableExtFunTypeInfo>,
     resolved_knob_names: Vec<String>,
+    resolved_knob_ranges: Vec<KnobRange>,
 }
 
 #[derive(Clone, Copy, Deserialize)]

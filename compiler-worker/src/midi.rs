@@ -72,7 +72,8 @@ impl MidiSystemPlugin {
     }
 }
 
-fn number(value: &Value) -> Option<f64> {
+/// The value of a number literal.
+pub(crate) fn number(value: &Value) -> Option<f64> {
     match value {
         Value::Number(number) => Some(*number),
         Value::Code(expr) => match expr.to_expr() {
@@ -84,7 +85,7 @@ fn number(value: &Value) -> Option<f64> {
     }
 }
 
-fn float(value: f64) -> ExprNodeId {
+pub(crate) fn float(value: f64) -> ExprNodeId {
     Expr::Literal(Literal::Float(value.to_string().to_symbol())).into_id_without_span()
 }
 

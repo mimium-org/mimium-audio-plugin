@@ -23,6 +23,10 @@ In debug builds, the GUI points to `http://localhost:5173`.
 
 The plugin embeds the mimium standard library and writes it to `~/.mimium/lib` when that folder is missing or empty. `plugin/build.rs` fetches it with `git` from the `mimium-rs` tag of the `mimium-lang` version in `Cargo.lock`, so the first build needs a network connection. To build offline, or with a library of your own, set `MIMIUM_LIB_DIR` to a local copy of the `lib` folder of `mimium-rs`.
 
+### Knobs
+
+`Control!("name", initial_value)` reads one of the 8 knobs, which the host can automate. The initial value is a constant. A knob goes from 0 to 1 when the initial value is at least 0 and below 1. Other ranges are those of `mimium-guitools`: the initial value plus or minus its size, at least 1, so `220.0` goes from 0 to 440.
+
 ### Notes from the host
 
 `midi_note_mono!(channel, default_pitch, default_velocity)` returns the current note of a MIDI channel (0 to 15) as a record `{pitch, velocity}`, both from 0 to 127. The arguments are number literals. The interface is that of `mimium-midi`, so programs for the `mimium` command work here too; `set_midi_port` does nothing, since the host chooses the port.

@@ -1,8 +1,8 @@
 mod midi;
 
-use crate::midi::MidiSystemPlugin;
+use crate::midi::{float, number, MidiSystemPlugin};
 use base64::Engine;
-use mimium_lang::ast::{Expr, Literal};
+use mimium_lang::ast::Expr;
 use mimium_lang::compiler::{EvalStage, IoChannelInfo};
 use mimium_lang::function;
 use mimium_lang::interner::{ToSymbol, TypeNodeId};
@@ -36,6 +36,28 @@ struct CompileResponse {
     io_channels: Option<SerializableIoChannelInfo>,
     ext_fns: Vec<SerializableExtFunTypeInfo>,
     resolved_knob_names: Vec<String>,
+    resolved_knob_ranges: Vec<KnobRange>,
+}
+
+/// What the positions 0 and 1 of a knob mean, and the position it starts at.
+#[derive(Clone, Copy, Serialize)]
+struct KnobRange {
+    min: f64,
+    max: f64,
+    initial: f64,
+}
+
+impl KnobRange {
+    const UNUSED: Self = Self { min: 0.0, max: 1.0, initial: 0.5 };
+
+    /// From 0 to 1 for an initial value in there. Else as in mimium-guitools, around the initial value.
+    fn of_control(value: f64) -> Self {
+        if (0.0..1.0).contains(&value) {
+            return Self { min: 0.0, max: 1.0, initial: value };
+        }
+        let span = value.abs().max(1.0);
+        Self { min: value - span, max: value + span, initial: 0.5 }
+    }
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -63,21 +85,27 @@ enum SerializableWasmValType {
 #[derive(Clone)]
 struct ControlCompileResult {
     slot_names: [String; KNOB_COUNT],
+    ranges: [KnobRange; KNOB_COUNT],
     overflow_labels: Vec<String>,
+    invalid_labels: Vec<String>,
 }
 
 struct ControlSystemPlugin {
     slot_names: [String; KNOB_COUNT],
+    ranges: [KnobRange; KNOB_COUNT],
     claimed_slots: HashSet<usize>,
     overflow_labels: HashSet<String>,
+    invalid_labels: Vec<String>,
 }
 
 impl ControlSystemPlugin {
     fn new(slot_names: [String; KNOB_COUNT]) -> Self {
         Self {
             slot_names,
+            ranges: [KnobRange::UNUSED; KNOB_COUNT],
             claimed_slots: HashSet::new(),
             overflow_labels: HashSet::new(),
+            invalid_labels: Vec::new(),
         }
     }
 
@@ -87,7 +115,9 @@ impl ControlSystemPlugin {
 
         ControlCompileResult {
             slot_names: self.slot_names.clone(),
+            ranges: self.ranges,
             overflow_labels,
+            invalid_labels: self.invalid_labels.clone(),
         }
     }
 
@@ -124,26 +154,33 @@ impl ControlSystemPlugin {
         None
     }
 
-    fn slider_expr(index: usize) -> mimium_lang::interner::ExprNodeId {
+    /// The range is part of the call: the knobs themselves go from 0 to 1.
+    fn slider_expr(index: usize, range: KnobRange) -> mimium_lang::interner::ExprNodeId {
         Expr::Apply(
             Expr::Var(GET_SLIDER_FN.to_symbol()).into_id_without_span(),
-            vec![Expr::Literal(Literal::Float(index.to_string().to_symbol())).into_id_without_span()],
+            vec![float(index as f64), float(range.min), float(range.max)],
         )
         .into_id_without_span()
     }
 
     fn make_control(&mut self, values: &[(Value, TypeNodeId)]) -> Value {
         let Some((Value::String(label), _)) = values.first() else {
-            return Value::Code(Self::slider_expr(0));
+            return Value::Code(Self::slider_expr(0, KnobRange::UNUSED));
         };
 
+        let init = values.get(1).and_then(|(value, _)| number(value)).unwrap_or_else(|| {
+            self.invalid_labels.push(label.as_str().to_string());
+            0.0
+        });
+        let range = KnobRange::of_control(init);
         let index = self.claim_or_assign_slot(label.as_str()).unwrap_or(KNOB_COUNT - 1);
-        Value::Code(Self::slider_expr(index))
+        self.ranges[index] = range;
+        Value::Code(Self::slider_expr(index, range))
     }
 
     #[mimium_plugin_fn]
-    fn get_slider(&mut self, _slider_idx: f64) -> f64 {
-        0.0
+    fn get_slider(&mut self, _slider_idx: f64, min: f64, _max: f64) -> f64 {
+        min
     }
 }
 
@@ -165,7 +202,7 @@ impl SystemPlugin for ControlSystemPlugin {
         let get_slider = SysPluginSignature::new(
             GET_SLIDER_FN,
             get_sliderf,
-            function!(vec![numeric!()], numeric!()),
+            function!(vec![numeric!(), numeric!(), numeric!()], numeric!()),
         );
 
         vec![make_control, get_slider]
@@ -334,6 +371,13 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
         ));
     }
 
+    if !compile_result.invalid_labels.is_empty() {
+        return Err(format!(
+            "Control! takes a constant number as its initial value: {}",
+            compile_result.invalid_labels.join(", ")
+        ));
+    }
+
     let midi_errors = ctx
         .get_system_plugins_mut()
         .find_map(|plugin| {
@@ -372,6 +416,7 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
         }),
         ext_fns,
         resolved_knob_names: compile_result.slot_names.to_vec(),
+        resolved_knob_ranges: compile_result.ranges.to_vec(),
     })
 }
 
@@ -388,6 +433,7 @@ fn main() {
                 io_channels: None,
                 ext_fns: Vec::new(),
                 resolved_knob_names: Vec::new(),
+                resolved_knob_ranges: Vec::new(),
             });
             break;
         };
@@ -407,6 +453,7 @@ fn main() {
                     io_channels: None,
                     ext_fns: Vec::new(),
                     resolved_knob_names: Vec::new(),
+                    resolved_knob_ranges: Vec::new(),
                 },
             },
             Err(error) => CompileResponse {
@@ -416,6 +463,7 @@ fn main() {
                 io_channels: None,
                 ext_fns: Vec::new(),
                 resolved_knob_names: Vec::new(),
+                resolved_knob_ranges: Vec::new(),
             },
         };
 
