@@ -1,0 +1,5 @@
+fn dsp(input:(float,float)) {
+  let gain = Control!("Gain", 1.0)
+  let (left, right) = input
+  (left * gain, right * gain)
+}

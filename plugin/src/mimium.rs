@@ -16,21 +16,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 
-pub(crate) const DEFAULT_SOURCE: &str = r#"let twopi = 6.283185307179586
-
-fn phasor(freq: float) {
-  (self + freq / samplerate) % 1.0
-}
-
-fn dsp() {
-    let left_freq = Control!("Left Freq", 220.0)
-    let right_freq = Control!("Right Freq", 330.0)
-    let gain = Control!("Gain", 0.18)
-    let left = sin(phasor(left_freq) * twopi) * gain
-    let right = sin(phasor(right_freq) * twopi) * gain
-  (left, right)
-}"#;
-
 #[derive(Clone)]
 pub(crate) struct CompileFeedback {
     pub(crate) ok: bool,

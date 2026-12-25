@@ -65,14 +65,7 @@ if(APPLE AND CLAP_WRAPPER_BUILD_AUV2)
         message(FATAL_ERROR "CLAP_WRAPPER_AUV2_MANUFACTURER_CODE is required when CLAP_WRAPPER_BUILD_AUV2=ON")
     endif()
 
-    if(NOT DEFINED CLAP_WRAPPER_AUV2_SUBTYPE_CODE)
-        message(FATAL_ERROR "CLAP_WRAPPER_AUV2_SUBTYPE_CODE is required when CLAP_WRAPPER_BUILD_AUV2=ON")
-    endif()
-
-    if(NOT DEFINED CLAP_WRAPPER_AUV2_INSTRUMENT_TYPE)
-        message(FATAL_ERROR "CLAP_WRAPPER_AUV2_INSTRUMENT_TYPE is required when CLAP_WRAPPER_BUILD_AUV2=ON")
-    endif()
-
+    # The CLAP has more than one plugin, so it gives the type and subtype of each itself: plugin/src/entry.rs.
     add_library(mimium_audio_plugin_auv2 MODULE)
     target_add_auv2_wrapper(
         TARGET mimium_audio_plugin_auv2
@@ -81,8 +74,6 @@ if(APPLE AND CLAP_WRAPPER_BUILD_AUV2)
         BUNDLE_VERSION "${CLAP_WRAPPER_BUNDLE_VERSION}"
         MANUFACTURER_NAME "${CLAP_WRAPPER_AUV2_MANUFACTURER_NAME}"
         MANUFACTURER_CODE "${CLAP_WRAPPER_AUV2_MANUFACTURER_CODE}"
-        SUBTYPE_CODE "${CLAP_WRAPPER_AUV2_SUBTYPE_CODE}"
-        INSTRUMENT_TYPE "${CLAP_WRAPPER_AUV2_INSTRUMENT_TYPE}"
         MACOS_EMBEDDED_CLAP_LOCATION "${CLAP_PLUGIN_BUNDLE}"
     )
 endif()

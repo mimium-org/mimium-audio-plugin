@@ -1,3 +1,4 @@
+use crate::entry::PluginKind;
 use crate::examples;
 use crate::mimium::{self, CompileFeedback};
 use crate::params::{KnobBank, KNOB_COUNT};
@@ -84,6 +85,7 @@ impl MimiumPluginGui {
         let state_dirty = Arc::clone(&shared.state_dirty);
         let knobs = Arc::clone(&shared.knobs);
         let global_settings = Arc::clone(&shared.global_settings);
+        let kind = shared.kind;
 
         let webview = EmbeddedWebviewGui::new(parent, &GUI_CONFIG, move |msg| {
             match msg.get("type").and_then(|value| value.as_str()) {
@@ -181,7 +183,7 @@ impl MimiumPluginGui {
                     queue_editor_state(&pending_ui_messages, &source, &feedback);
                     queue_knob_state(&pending_ui_messages, &knobs);
                     queue_global_settings(&pending_ui_messages, &global_settings);
-                    queue_example_list(&pending_ui_messages);
+                    queue_example_list(&pending_ui_messages, kind);
                     queue_about_info(&pending_ui_messages);
                     request_host_callback(&pending_host_callback);
                 }
@@ -251,7 +253,7 @@ impl MimiumPluginGui {
                     request_host_callback(&pending_host_callback);
                 }
                 Some("request_examples") => {
-                    queue_example_list(&pending_ui_messages);
+                    queue_example_list(&pending_ui_messages, kind);
                     request_host_callback(&pending_host_callback);
                 }
                 Some("load_example") => {
@@ -260,7 +262,7 @@ impl MimiumPluginGui {
                     };
 
                     let Some(source) =
-                        examples::find_example_source(filename).map(|value| value.to_string())
+                        examples::find_example_source(kind, filename).map(|value| value.to_string())
                     else {
                         return;
                     };
@@ -281,7 +283,7 @@ impl MimiumPluginGui {
 
                     queue_editor_state(&pending_ui_messages, &source, &feedback);
                     queue_knob_state(&pending_ui_messages, &knobs);
-                    queue_example_list(&pending_ui_messages);
+                    queue_example_list(&pending_ui_messages, kind);
                     request_host_callback(&pending_host_callback);
                 }
                 Some("clipboard_write") => {
@@ -372,9 +374,9 @@ impl MimiumPluginGui {
         }
     }
 
-    pub fn send_example_list(&self) {
+    pub fn send_example_list(&self, kind: PluginKind) {
         if let Ok(json) = serde_json::to_string(&PluginMessage::ExampleList {
-            examples: snapshot_examples(),
+            examples: snapshot_examples(kind),
         }) {
             self.send_raw_message(&json);
         }
@@ -454,9 +456,9 @@ pub(crate) fn queue_save_settings_result(
     }
 }
 
-pub(crate) fn queue_example_list(queue: &std::sync::Mutex<Vec<String>>) {
+pub(crate) fn queue_example_list(queue: &std::sync::Mutex<Vec<String>>, kind: PluginKind) {
     if let Ok(json) = serde_json::to_string(&PluginMessage::ExampleList {
-        examples: snapshot_examples(),
+        examples: snapshot_examples(kind),
     }) {
         push_ui_message(queue, json);
     }
@@ -497,12 +499,10 @@ fn snapshot_knobs(knobs: &KnobBank) -> Vec<KnobUiState> {
         .collect()
 }
 
-fn snapshot_examples() -> Vec<ExampleSummary> {
-    examples::builtin_examples()
+fn snapshot_examples(kind: PluginKind) -> Vec<ExampleSummary> {
+    examples::builtin_examples(kind)
         .into_iter()
-        .map(|example| ExampleSummary {
-            filename: example.filename,
-        })
+        .map(|filename| ExampleSummary { filename })
         .collect()
 }
 
@@ -590,7 +590,7 @@ impl<'a> PluginGuiImpl for MimiumPluginMainThread<'a> {
             gui.send_editor_state(&source, &feedback);
             gui.send_knob_state(self.shared);
             gui.send_global_settings(self.shared);
-            gui.send_example_list();
+            gui.send_example_list(self.shared.kind);
             gui.send_about_info();
         }
 

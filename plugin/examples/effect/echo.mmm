@@ -1,0 +1,14 @@
+// self is the output one sample ago, so the echoes repeat.
+fn echo(input: float, seconds: float, feedback: float) {
+  delay(192000.0, input + self * feedback, seconds * samplerate)
+}
+
+fn dsp(input:(float,float)) {
+  let time = Control!("Time", 0.3)
+  let feedback = Control!("Feedback", 0.4)
+  let mix = Control!("Mix", 0.3)
+  let (left, right) = input
+  let wet_left = echo(left, time, feedback)
+  let wet_right = echo(right, time, feedback)
+  (left * (1.0 - mix) + wet_left * mix, right * (1.0 - mix) + wet_right * mix)
+}

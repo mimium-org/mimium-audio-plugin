@@ -457,14 +457,6 @@ fn configure_wrapper_project(
             .arg(format!(
                 "-DCLAP_WRAPPER_AUV2_MANUFACTURER_CODE={}",
                 env_or_default("CLAP_WRAPPER_AUV2_MANUFACTURER_CODE", "Mimi")
-            ))
-            .arg(format!(
-                "-DCLAP_WRAPPER_AUV2_SUBTYPE_CODE={}",
-                env_or_default("CLAP_WRAPPER_AUV2_SUBTYPE_CODE", "Mclp")
-            ))
-            .arg(format!(
-                "-DCLAP_WRAPPER_AUV2_INSTRUMENT_TYPE={}",
-                env_or_default("CLAP_WRAPPER_AUV2_INSTRUMENT_TYPE", "aumu")
             ));
     }
 
@@ -497,6 +489,13 @@ fn build_wrapper_targets(
     let mut names = formats.iter().filter_map(|f| f.target_name()).peekable();
     if names.peek().is_none() {
         return Ok(());
+    }
+
+    // Each configuration resets the Info.plist of the Audio Unit, and only the steps after linking list the plugins in
+    // it, as the helper reads them from the CLAP. So link both again.
+    if formats.contains(&PackageFormat::Au) {
+        remove_path_if_exists(&wrapper_build_dir.join(format!("{PRODUCT_NAME}.component")))?;
+        remove_path_if_exists(&wrapper_build_dir.join("mimium_audio_plugin_auv2-build-helper"))?;
     }
 
     let mut command = Command::new("cmake");

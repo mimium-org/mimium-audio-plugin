@@ -1,6 +1,19 @@
 # mimium-audio-plugin
 
-This is a CLAP plugin built with Rust, Clack, and Wry. You edit mimium source code in a Monaco editor running in a webview, then compile and run it on the audio thread via the mimium-rs Wasm JIT backend.
+These are CLAP plugins built with Rust, Clack, and Wry. You edit mimium source code in a Monaco editor running in a webview, then compile and run it on the audio thread via the mimium-rs Wasm JIT backend.
+
+## Plugins
+
+One binary has two plugins, so every format and installer has both. They differ only in their ports, start program and examples (`plugin/src/entry.rs`):
+
+| | Mimium Audio Plugin | Mimium Audio Plugin FX |
+|---|---|---|
+| Use | Instrument | Audio effect |
+| Input | Notes, see `midi_note_mono!` | Stereo audio, as `dsp(input:(float,float))` |
+| ID | `org.mimium.mimium-audio-plugin` | `org.mimium.mimium-audio-plugin-fx` |
+| Audio Unit | `aumu Mclp Mimi` | `aufx Mcfx Mimi` |
+
+A program for the other plugin compiles too, but gets silence, or no notes.
 
 ## Structure
 
@@ -29,9 +42,9 @@ The plugin embeds the mimium standard library and writes it to `~/.mimium/lib` w
 
 ### Notes from the host
 
-`midi_note_mono!(channel, default_pitch, default_velocity)` returns the current note of a MIDI channel (0 to 15) as a record `{pitch, velocity}`, both from 0 to 127. The arguments are number literals. The interface is that of `mimium-midi`, so programs for the `mimium` command work here too; `set_midi_port` does nothing, since the host chooses the port.
+In the instrument, `midi_note_mono!(channel, default_pitch, default_velocity)` returns the current note of a MIDI channel (0 to 15) as a record `{pitch, velocity}`, both from 0 to 127. The arguments are number literals. The interface is that of `mimium-midi`, so programs for the `mimium` command work here too; `set_midi_port` does nothing, since the host chooses the port.
 
-Each channel has one note at a time: the last key pressed sounds, and the velocity becomes 0 when that key is released. See `plugin/examples/midi_synth.mmm`.
+Each channel has one note at a time: the last key pressed sounds, and the velocity becomes 0 when that key is released. See `plugin/examples/instrument/midi_synth.mmm`.
 
 ## Packaging
 

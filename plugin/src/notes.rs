@@ -3,6 +3,7 @@
 //! The audio thread feeds the events to [`NoteTracker`], which writes the current note of each channel to
 //! [`NoteBank`]. The functions that the macro calls read it from there.
 
+use crate::entry::PluginKind;
 use crate::MimiumPluginMainThread;
 use clack_extensions::note_ports::{
     NoteDialect, NoteDialects, NotePortInfo, NotePortInfoWriter, PluginNotePortsImpl,
@@ -156,11 +157,11 @@ fn store(cell: &AtomicU64, value: f64) {
 
 impl PluginNotePortsImpl for MimiumPluginMainThread<'_> {
     fn count(&mut self, is_input: bool) -> u32 {
-        u32::from(is_input)
+        u32::from(is_input && self.shared.kind == PluginKind::Instrument)
     }
 
     fn get(&mut self, index: u32, is_input: bool, writer: &mut NotePortInfoWriter) {
-        if is_input && index == 0 {
+        if index < self.count(is_input) {
             writer.set(&NotePortInfo {
                 id: ClapId::new(0),
                 name: b"notes",

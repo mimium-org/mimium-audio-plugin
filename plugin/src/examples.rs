@@ -1,26 +1,37 @@
-use include_dir::{include_dir, Dir};
+use crate::entry::PluginKind;
+use include_dir::{include_dir, Dir, File};
 
 static EXAMPLES_DIR: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/examples");
 
-pub(crate) struct BuiltinExample {
-    pub filename: String,
+fn example_files(kind: PluginKind) -> impl Iterator<Item = (&'static str, &'static File<'static>)> {
+    EXAMPLES_DIR
+        .get_dir(kind.examples_folder())
+        .into_iter()
+        .flat_map(|folder| folder.files())
+        .filter_map(|file| Some((file.path().file_name()?.to_str()?, file)))
 }
 
-pub(crate) fn builtin_examples() -> Vec<BuiltinExample> {
-    let mut filenames = EXAMPLES_DIR
-        .files()
-        .filter_map(|file| file.path().file_name())
-        .filter_map(|name| name.to_str())
-        .map(ToOwned::to_owned)
-        .collect::<Vec<_>>();
-
+/// The filenames of the examples for a plugin.
+pub(crate) fn builtin_examples(kind: PluginKind) -> Vec<String> {
+    let mut filenames: Vec<_> = example_files(kind).map(|(name, _)| name.to_string()).collect();
     filenames.sort();
     filenames
-        .into_iter()
-        .map(|filename| BuiltinExample { filename })
-        .collect()
 }
 
-pub(crate) fn find_example_source(filename: &str) -> Option<&'static str> {
-    EXAMPLES_DIR.get_file(filename).and_then(|file| file.contents_utf8())
+pub(crate) fn find_example_source(kind: PluginKind, filename: &str) -> Option<&'static str> {
+    example_files(kind)
+        .find(|(name, _)| *name == filename)
+        .and_then(|(_, file)| file.contents_utf8())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_plugin_has_its_own_examples() {
+        assert_eq!(builtin_examples(PluginKind::Effect), ["echo.mmm", "gain.mmm"]);
+        assert!(find_example_source(PluginKind::Instrument, "midi_synth.mmm").is_some());
+        assert!(find_example_source(PluginKind::Effect, "midi_synth.mmm").is_none());
+    }
 }
