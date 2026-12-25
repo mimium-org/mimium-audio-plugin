@@ -56,6 +56,28 @@ target_add_vst3_wrapper(
     MACOS_EMBEDDED_CLAP_LOCATION "${CLAP_PLUGIN_BUNDLE}"
 )
 
+# ClapAsVst3::createView gives the open editor to a host that asks for a second view, but does not count the new
+# reference. VST3PluginTestHost asks for one to read its properties and releases it, which destroys the open editor, and
+# then crashes when it closes the editor. Compile a corrected copy, and leave the clap-wrapper checkout as it is.
+set(VIEW_SOURCE "${CLAP_WRAPPER_ROOT}/src/wrapasvst3.cpp")
+set(VIEW_SOURCE_FIXED "${CMAKE_BINARY_DIR}/fixed/wrapasvst3.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VIEW_SOURCE}")
+file(READ "${VIEW_SOURCE}" VIEW_CODE)
+string(REPLACE
+    "    return _wrappedview;"
+    "    else\n    {\n      _wrappedview->addRef();\n    }\n    return _wrappedview;"
+    VIEW_CODE_FIXED "${VIEW_CODE}")
+if(VIEW_CODE_FIXED STREQUAL VIEW_CODE)
+    message(FATAL_ERROR "createView in ${VIEW_SOURCE} has changed: check if the fix for it is still necessary")
+endif()
+file(CONFIGURE OUTPUT "${VIEW_SOURCE_FIXED}" CONTENT "${VIEW_CODE_FIXED}" @ONLY)
+
+set(VIEW_TARGET mimium_audio_plugin_vst3-clap-wrapper-vst3-lib)
+get_target_property(VIEW_TARGET_SOURCES ${VIEW_TARGET} SOURCES)
+list(FILTER VIEW_TARGET_SOURCES EXCLUDE REGEX "/wrapasvst3\\.cpp$")
+set_property(TARGET ${VIEW_TARGET} PROPERTY SOURCES ${VIEW_TARGET_SOURCES} "${VIEW_SOURCE_FIXED}")
+target_include_directories(${VIEW_TARGET} PRIVATE "${CLAP_WRAPPER_ROOT}/src")
+
 if(APPLE AND CLAP_WRAPPER_BUILD_AUV2)
     if(NOT DEFINED CLAP_WRAPPER_AUV2_MANUFACTURER_NAME)
         message(FATAL_ERROR "CLAP_WRAPPER_AUV2_MANUFACTURER_NAME is required when CLAP_WRAPPER_BUILD_AUV2=ON")
