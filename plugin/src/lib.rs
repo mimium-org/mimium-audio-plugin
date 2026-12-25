@@ -1,5 +1,6 @@
 use crate::gui::{queue_editor_state, queue_knob_state, MimiumPluginGui};
 use crate::mimium::{compile_program, CompileFeedback};
+use crate::notes::NoteBank;
 use crate::params::KnobBank;
 use crate::processor::MimiumPluginAudioProcessor;
 use crate::settings::{ensure_default_library, load_global_settings};
@@ -8,6 +9,7 @@ use clack_extensions::audio_ports::{
     PluginAudioPortsImpl,
 };
 use clack_extensions::gui::PluginGui;
+use clack_extensions::note_ports::PluginNotePorts;
 use clack_extensions::params::PluginParams;
 use clack_extensions::state::{HostState, PluginState, PluginStateImpl};
 use clack_extensions::timer::{HostTimer, PluginTimer, PluginTimerImpl, TimerId};
@@ -21,6 +23,7 @@ use std::sync::{Arc, Mutex};
 mod examples;
 mod gui;
 mod mimium;
+mod notes;
 mod params;
 mod processor;
 mod settings;
@@ -43,6 +46,7 @@ impl Plugin for MimiumPlugin {
         builder
             .register::<PluginAudioPorts>()
             .register::<PluginGui>()
+            .register::<PluginNotePorts>()
             .register::<PluginParams>()
             .register::<PluginState>()
             .register::<PluginTimer>();
@@ -59,6 +63,7 @@ impl DefaultPluginFactory for MimiumPlugin {
 
     fn new_shared(_host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
         let knobs = Arc::new(KnobBank::new());
+        let notes = Arc::new(NoteBank::new());
         let global_settings = load_global_settings();
         ensure_default_library();
         let source = mimium::DEFAULT_SOURCE.to_string();
@@ -86,6 +91,7 @@ impl DefaultPluginFactory for MimiumPlugin {
             current_source: Arc::new(Mutex::new(source)),
             compile_feedback: Arc::new(Mutex::new(compile_feedback)),
             knobs,
+            notes,
             pending_program: Arc::new(Mutex::new(pending_program)),
             pending_compile_results: Arc::new(Mutex::new(Vec::new())),
             pending_ui_messages: Arc::new(Mutex::new(Vec::new())),
@@ -116,6 +122,7 @@ pub struct MimiumPluginShared {
     pub(crate) current_source: Arc<Mutex<String>>,
     pub(crate) compile_feedback: Arc<Mutex<CompileFeedback>>,
     pub(crate) knobs: Arc<KnobBank>,
+    pub(crate) notes: Arc<NoteBank>,
     pub(crate) pending_program: Arc<Mutex<Option<mimium::PreparedProgram>>>,
     pub(crate) pending_compile_results: Arc<Mutex<Vec<mimium::CompileTaskResult>>>,
     pub(crate) pending_ui_messages: Arc<Mutex<Vec<String>>>,
