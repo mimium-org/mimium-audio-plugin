@@ -38,6 +38,7 @@ impl CompileFeedback {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PreparedProgram {
     wasm_bytes: Vec<u8>,
     io_channels: Option<IoChannelInfo>,
@@ -328,14 +329,15 @@ impl PersistentWorkerClient {
 }
 
 pub(crate) fn build_runtime(
-    mut program: PreparedProgram,
+    program: &PreparedProgram,
     notes: &Arc<NoteBank>,
     sample_rate: f64,
 ) -> Result<WasmDspRuntime, String> {
-    if let Some(functions) = program.wasm_plugin_fns.as_mut() {
+    let mut plugin_fns = program.wasm_plugin_fns.clone();
+    if let Some(functions) = plugin_fns.as_mut() {
         notes.register_functions(functions);
     }
-    let mut engine = WasmEngine::new(&program.ext_fns, program.wasm_plugin_fns.take())
+    let mut engine = WasmEngine::new(&program.ext_fns, plugin_fns)
         .map_err(|error| format!("failed to create mimium Wasm engine: {error}"))?;
     engine
         .load_module(&program.wasm_bytes)
