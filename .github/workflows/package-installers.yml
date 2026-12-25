@@ -26,12 +26,34 @@ env:
   KOMPOU_VERSION: "1.3.4"
   # The commit of the tag v1.3.4: the install scripts come from it, and check the SHA-256 of the release.
   KOMPOU_COMMIT: 8d5686e971916312c39256cd3bebdc4898c1c6f0
+  # packaging/clap-wrapper/CMakeLists.txt corrects a source file of clap-wrapper, so a new commit needs a test in a host.
+  CLAP_WRAPPER_COMMIT: c3a2531a5e66572b4246fc64271e2103d0de37bb
+
+permissions:
+  contents: read
 
 jobs:
+  check:
+    name: Version and release
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # All branches, to find out whether a tag is on main.
+          fetch-depth: 0
+
+      - id: check
+        run: ./packaging/check-release.sh
+
   windows:
     name: Windows MSI
+    needs: check
     runs-on: windows-2022
     env:
+      MIMIUM_PLUGIN_VERSION: ${{ needs.check.outputs.version }}
       CLAP_WRAPPER_ROOT: ${{ github.workspace }}\third_party\clap-wrapper
     steps:
       - uses: actions/checkout@v4
@@ -62,7 +84,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Fetch clap-wrapper
-        run: git clone --depth 1 https://github.com/free-audio/clap-wrapper.git third_party/clap-wrapper
+        uses: actions/checkout@v4
+        with:
+          repository: free-audio/clap-wrapper
+          ref: ${{ env.CLAP_WRAPPER_COMMIT }}
+          path: third_party/clap-wrapper
 
       - name: Build plugin packages
         run: cargo run --manifest-path xtask/Cargo.toml -- package --release --all-formats
@@ -71,16 +97,7 @@ jobs:
         run: irm "https://raw.githubusercontent.com/cocotone/kompou/$env:KOMPOU_COMMIT/install.ps1" | iex
         shell: pwsh
 
-      - name: Determine version
-        id: version
-        run: |
-          $version = (Select-String -Path plugin/Cargo.toml -Pattern '^version\s*=\s*"(.+)"$').Matches[0].Groups[1].Value
-          "value=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-        shell: powershell
-
       - name: Build MSI installer
-        env:
-          MIMIUM_PLUGIN_VERSION: ${{ steps.version.outputs.value }}
         run: |
           New-Item -ItemType Directory -Force -Path target/installer/windows | Out-Null
           kompou build packaging/installer.ts --validate -o "target/installer/windows/Mimium-Audio-Plugin-$env:MIMIUM_PLUGIN_VERSION-Windows.msi"
@@ -90,14 +107,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mimium-audio-plugin-windows-packages
+          # For a second attempt of the job.
+          overwrite: true
           path: |
             target/package/release/*
             target/installer/windows/*.msi
 
   macos:
     name: macOS PKG
+    needs: check
     runs-on: macos-26
     env:
+      MIMIUM_PLUGIN_VERSION: ${{ needs.check.outputs.version }}
       # The oldest macOS that packaging/installer.ts accepts.
       MACOSX_DEPLOYMENT_TARGET: "13.0"
       CLAP_WRAPPER_ROOT: ${{ github.workspace }}/third_party/clap-wrapper
@@ -107,25 +128,6 @@ jobs:
       CLAP_WRAPPER_AUV2_MANUFACTURER_CODE: Mimi
     steps:
       - uses: actions/checkout@v4
-        with:
-          # All branches, to find out whether a tag is on main.
-          fetch-depth: 0
-
-      # Apple can take hours to answer, so only releases are notarized.
-      - name: Decide on notarization
-        id: notarize
-        run: |
-          value=false
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            if git merge-base --is-ancestor HEAD origin/main; then
-              value=true
-            else
-              echo "::warning::$GITHUB_REF_NAME is not on main, so the installer is not notarized"
-            fi
-          fi
-          echo "notarize: $value"
-          echo "value=$value" >> "$GITHUB_OUTPUT"
-        shell: bash
 
       - name: Import Apple signing certificates
         if: env.HAS_APPLE_CERTIFICATES == 'true'
@@ -160,7 +162,11 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Fetch clap-wrapper
-        run: git clone --depth 1 https://github.com/free-audio/clap-wrapper.git third_party/clap-wrapper
+        uses: actions/checkout@v4
+        with:
+          repository: free-audio/clap-wrapper
+          ref: ${{ env.CLAP_WRAPPER_COMMIT }}
+          path: third_party/clap-wrapper
 
       - name: Build plugin packages
         run: cargo run --manifest-path xtask/Cargo.toml -- package --release --all-formats
@@ -168,18 +174,12 @@ jobs:
       - name: Install Kompou
         run: curl -fsSL "https://raw.githubusercontent.com/cocotone/kompou/$KOMPOU_COMMIT/install.sh" | sh -s -- --version "$KOMPOU_VERSION"
 
-      - name: Determine version
-        id: version
-        run: |
-          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' plugin/Cargo.toml | head -n 1)
-          echo "value=$version" >> "$GITHUB_OUTPUT"
-
       - name: Build PKG installer
         env:
-          MIMIUM_PLUGIN_VERSION: ${{ steps.version.outputs.value }}
-          APPLE_NOTARY_APPLE_ID: ${{ steps.notarize.outputs.value == 'true' && secrets.APPLE_NOTARY_APPLE_ID || '' }}
-          APPLE_NOTARY_TEAM_ID: ${{ steps.notarize.outputs.value == 'true' && secrets.APPLE_NOTARY_TEAM_ID || '' }}
-          APPLE_NOTARY_PASSWORD: ${{ steps.notarize.outputs.value == 'true' && secrets.APPLE_NOTARY_PASSWORD || '' }}
+          # Apple can take hours to answer, so only releases are notarized.
+          APPLE_NOTARY_APPLE_ID: ${{ needs.check.outputs.release == 'true' && secrets.APPLE_NOTARY_APPLE_ID || '' }}
+          APPLE_NOTARY_TEAM_ID: ${{ needs.check.outputs.release == 'true' && secrets.APPLE_NOTARY_TEAM_ID || '' }}
+          APPLE_NOTARY_PASSWORD: ${{ needs.check.outputs.release == 'true' && secrets.APPLE_NOTARY_PASSWORD || '' }}
         run: |
           mkdir -p target/installer/macos
           ./packaging/write-signing-json.sh "$RUNNER_TEMP/signing.json"
@@ -193,6 +193,51 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: mimium-audio-plugin-macos-packages
+          # For a second attempt of the job.
+          overwrite: true
           path: |
             target/package/release/*
             target/installer/macos/*.pkg
+
+  release:
+    name: Draft release
+    # If only Apple's answer was missing, "Re-run failed jobs" repeats the macOS job and then comes here.
+    needs: [check, windows, macos]
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+
+      - name: Draft the release
+        run: |
+          shopt -s nullglob
+          installers=(packages/*/installer/*/*.msi packages/*/installer/*/*.pkg)
+          printf '%s\n' "${installers[@]}"
+          # The installer for each system, and the uninstaller for macOS.
+          if [[ ${#installers[@]} -ne 3 ]]; then
+            echo "::error::Expected 3 installers, found ${#installers[@]}"
+            exit 1
+          fi
+
+          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          case "$draft" in
+            none)
+              gh release create "$GITHUB_REF_NAME" "${installers[@]}" --draft --verify-tag --generate-notes \
+                --title "Mimium Audio Plugin ${GITHUB_REF_NAME#v}"
+              ;;
+            true)
+              gh release upload "$GITHUB_REF_NAME" "${installers[@]}" --clobber
+              ;;
+            *)
+              echo "::error::$GITHUB_REF_NAME is already published, so its files stay as they are"
+              exit 1
+              ;;
+          esac
+        shell: bash
