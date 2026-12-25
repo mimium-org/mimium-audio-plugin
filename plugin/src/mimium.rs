@@ -1,3 +1,4 @@
+use crate::notes::NoteBank;
 use crate::params::{KnobBank, KNOB_COUNT};
 use base64::Engine;
 use mimium_lang::compiler::{EvalStage, IoChannelInfo};
@@ -336,8 +337,12 @@ impl PersistentWorkerClient {
 
 pub(crate) fn build_runtime(
     mut program: PreparedProgram,
+    notes: &Arc<NoteBank>,
     sample_rate: f64,
 ) -> Result<WasmDspRuntime, String> {
+    if let Some(functions) = program.wasm_plugin_fns.as_mut() {
+        notes.register_functions(functions);
+    }
     let mut engine = WasmEngine::new(&program.ext_fns, program.wasm_plugin_fns.take())
         .map_err(|error| format!("failed to create mimium Wasm engine: {error}"))?;
     engine

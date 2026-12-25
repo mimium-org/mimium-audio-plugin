@@ -1,3 +1,6 @@
+mod midi;
+
+use crate::midi::MidiSystemPlugin;
 use base64::Engine;
 use mimium_lang::ast::{Expr, Literal};
 use mimium_lang::compiler::{EvalStage, IoChannelInfo};
@@ -300,6 +303,7 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
 
     let mut ctx = ExecContext::new([].into_iter(), None, Config::default());
     ctx.add_system_plugin(ControlSystemPlugin::new(initial_names));
+    ctx.add_system_plugin(MidiSystemPlugin::default());
     ctx.prepare_compiler();
 
     let compiler = ctx
@@ -328,6 +332,20 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
             KNOB_COUNT,
             compile_result.overflow_labels.join(", ")
         ));
+    }
+
+    let midi_errors = ctx
+        .get_system_plugins_mut()
+        .find_map(|plugin| {
+            let mut plugin_ref = plugin.borrow_inner_mut();
+            plugin_ref
+                .as_any_mut()
+                .downcast_mut::<MidiSystemPlugin>()
+                .map(|midi| midi.errors().join("\n"))
+        })
+        .unwrap_or_default();
+    if !midi_errors.is_empty() {
+        return Err(midi_errors);
     }
 
     let ext_fns = wasm_output
