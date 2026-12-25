@@ -170,7 +170,10 @@ jobs:
           kompou build packaging/installer.ts --target pkg --signing "$RUNNER_TEMP/signing.json" \
             -o "target/installer/macos/Mimium-Audio-Plugin-$MIMIUM_PLUGIN_VERSION-macOS.pkg"
 
+      # Also after a failure: Kompou notarizes the installer first and then the uninstaller, and Apple can hold
+      # back the answer to the second for hours. The installer is complete by then.
       - name: Upload macOS artifacts
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: mimium-audio-plugin-macos-packages
