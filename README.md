@@ -8,6 +8,7 @@ This is a CLAP plugin built with Rust, Clack, and Wry. You edit mimium source co
 - `webview/`: UI built with Vite + React + Monaco
 - `xtask/`: helper command for building packaged plugin artifacts
 - `packaging/clap-wrapper/`: CMake configuration for clap-wrapper
+- `packaging/installer.ts`: definition of the Windows and macOS installers, for [Kompou](https://github.com/cocotone/kompou)
 
 ## Development
 
@@ -18,13 +19,17 @@ This is a CLAP plugin built with Rust, Clack, and Wry. You edit mimium source co
 
 In debug builds, the GUI points to `http://localhost:5173`.
 
+### mimium standard library
+
+The plugin embeds the mimium standard library and writes it to `~/.mimium/lib` when that folder is missing or empty. `plugin/build.rs` fetches it with `git` from the `mimium-rs` tag of the `mimium-lang` version in `Cargo.lock`, so the first build needs a network connection. To build offline, or with a library of your own, set `MIMIUM_LIB_DIR` to a local copy of the `lib` folder of `mimium-rs`.
+
 ## Packaging
 
 Build `.clap`:
 
 - `cargo run -p xtask -- package --release`
 
-The output is placed at `target/package/release/mimium-audio-plugin.clap`.
+The output is placed at `target/package/release/Mimium Audio Plugin.clap`. On Windows, keep `mimium-compiler-worker.exe` in the same folder as the `.clap`.
 
 Build `.vst3` via `clap-wrapper`:
 
@@ -54,17 +59,21 @@ Example:
 ### Notes for loading in clap-host
 
 - `clap-host` can load CLAP format only (not VST3).
-- Use `target/package/release/mimium-audio-plugin.clap` as the file to load.
+- Use `target/package/release/Mimium Audio Plugin.clap` as the file to load.
 - `target/wrapper-stage/release/Mimium Audio Plugin.clap` is an internal staging bundle for clap-wrapper. Passing it to `clap-host` can cause `The shared library was not found.`.
 
 ## GitHub Actions Packaging
 
 The installer build workflow is defined in [package-installers.yml](.github/workflows/package-installers.yml).
 
-- Windows: builds `.msi` and installs into `Common Files/CLAP` and `Common Files/VST3`
-- macOS: builds `.pkg` and installs into `/Library/Audio/Plug-Ins/CLAP`, `/Library/Audio/Plug-Ins/VST3`, and `/Library/Audio/Plug-Ins/Components`
-- On first install, both installers attempt to bootstrap mimium standard libraries into `~/.mimium/lib` if the directory does not exist or is empty (fetched from `mimium-org/mimium-rs` via GitHub API tarball endpoints)
-- The macOS workflow signs when Apple certificates are provided, and runs notarize + staple when notarization secrets are configured
+- Windows: builds `.msi` and installs into `Common Files\CLAP\Mimium Audio Plugin` and `Common Files\VST3`. The VST3 loads the installed CLAP, so the CLAP is always installed.
+- macOS (Apple silicon only): builds `.pkg`, and a package that uninstalls it. It installs into `/Library/Audio/Plug-Ins/CLAP`, `/Library/Audio/Plug-Ins/VST3`, and `/Library/Audio/Plug-Ins/Components`
+- The macOS workflow signs when Apple certificates are provided, and runs notarize + staple when notarization secrets are configured. Without certificates the bundles are signed ad hoc
+
+To build an installer locally, [install Kompou](https://github.com/cocotone/kompou/blob/main/docs/install.md) and run, after `xtask package --release --all-formats`:
+
+- macOS: `MIMIUM_PLUGIN_VERSION=0.1.0 kompou build packaging/installer.ts --target pkg -o plugin.pkg`
+- Windows (PowerShell): `$env:MIMIUM_PLUGIN_VERSION = "0.1.0"; kompou build packaging/installer.ts -o plugin.msi`
 
 Secrets used for macOS signing and notarization:
 

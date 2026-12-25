@@ -282,7 +282,9 @@ struct PersistentWorkerClient {
 
 impl PersistentWorkerClient {
     fn spawn() -> Result<Self, String> {
-        let mut child = Command::new(worker_command())
+        let mut command = Command::new(worker_command());
+        hide_console_window(&mut command);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -382,6 +384,23 @@ fn make_wasm_plugin_fns(knobs: Arc<KnobBank>) -> WasmPluginFnMap {
     map
 }
 
+/// The worker is a console program: without this flag a window would open over the host on Windows.
+#[cfg(target_os = "windows")]
+fn hide_console_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(target_os = "windows"))]
+fn hide_console_window(_command: &mut Command) {}
+
+const WORKER_FILE_NAME: &str = if cfg!(target_os = "windows") {
+    "mimium-compiler-worker.exe"
+} else {
+    "mimium-compiler-worker"
+};
+
 fn worker_command() -> String {
     if let Some(path) = std::env::var("MIMIUM_COMPILER_WORKER_BIN")
         .ok()
@@ -396,18 +415,18 @@ fn worker_command() -> String {
     }
 
     if let Ok(cwd) = std::env::current_dir() {
-        let debug_path = cwd.join("target/debug/mimium-compiler-worker");
+        let debug_path = cwd.join("target/debug").join(WORKER_FILE_NAME);
         if debug_path.exists() {
             return debug_path.to_string_lossy().to_string();
         }
 
-        let release_path = cwd.join("target/release/mimium-compiler-worker");
+        let release_path = cwd.join("target/release").join(WORKER_FILE_NAME);
         if release_path.exists() {
             return release_path.to_string_lossy().to_string();
         }
     }
 
-    "mimium-compiler-worker".to_string()
+    WORKER_FILE_NAME.to_string()
 }
 
 #[cfg(target_os = "macos")]
@@ -430,8 +449,8 @@ fn discover_worker_near_plugin() -> Option<String> {
     let dylib_path = PathBuf::from(unsafe { CStr::from_ptr(info.dli_fname) }.to_string_lossy().to_string());
     let dylib_dir = dylib_path.parent()?.to_path_buf();
     let candidates = [
-        dylib_dir.join("mimium-compiler-worker"),
-        dylib_dir.join("../Resources/mimium-compiler-worker"),
+        dylib_dir.join(WORKER_FILE_NAME),
+        dylib_dir.join("../Resources").join(WORKER_FILE_NAME),
     ];
 
     candidates
@@ -440,7 +459,53 @@ fn discover_worker_near_plugin() -> Option<String> {
         .map(|path| path.to_string_lossy().to_string())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "windows")]
+fn discover_worker_near_plugin() -> Option<String> {
+    let path = current_module_path()?.with_file_name(WORKER_FILE_NAME);
+    path.exists().then(|| path.to_string_lossy().to_string())
+}
+
+/// Path of the plugin's own DLL (the `.clap`), not of the host's executable.
+#[cfg(target_os = "windows")]
+fn current_module_path() -> Option<std::path::PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleFileNameW, GetModuleHandleExW, GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    };
+
+    let mut module = std::ptr::null_mut();
+    let address = current_module_path as *const () as *const u16;
+    // SAFETY: with FROM_ADDRESS the second argument is an address in the module, not a string.
+    let found = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            address,
+            &mut module,
+        )
+    };
+    if found == 0 {
+        return None;
+    }
+
+    let mut buffer = vec![0u16; 260];
+    loop {
+        // SAFETY: the buffer is valid for the length that is passed.
+        let length =
+            unsafe { GetModuleFileNameW(module, buffer.as_mut_ptr(), buffer.len() as u32) } as usize;
+        if length == 0 {
+            return None;
+        }
+        if length < buffer.len() {
+            return Some(std::ffi::OsString::from_wide(&buffer[..length]).into());
+        }
+        // A full buffer means that the path was cut off.
+        let doubled = buffer.len() * 2;
+        buffer.resize(doubled, 0);
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn discover_worker_near_plugin() -> Option<String> {
     None
 }

@@ -219,6 +219,7 @@ fn package(options: Options) -> Result<(), String> {
         &wrapper_build_dir,
         &package_dir,
         &options.formats,
+        options.profile,
     )?;
 
     if options.install {
@@ -308,7 +309,8 @@ fn stage_clap_artifact(
     #[cfg(not(target_os = "macos"))]
     {
         fs::create_dir_all(package_dir).map_err(io_error)?;
-        let artifact_path = package_dir.join(format!("{PRODUCT_SLUG}.clap"));
+        // The VST3 wrapper looks for a .clap with the same name as its own file.
+        let artifact_path = package_dir.join(format!("{PRODUCT_NAME}.clap"));
         if artifact_path.exists() {
             remove_path_if_exists(&artifact_path)?;
         }
@@ -358,7 +360,7 @@ fn stage_clap_bundle(
     #[cfg(not(target_os = "macos"))]
     {
         fs::create_dir_all(wrapper_stage_dir).map_err(io_error)?;
-        let staged = wrapper_stage_dir.join(format!("{PRODUCT_SLUG}.clap"));
+        let staged = wrapper_stage_dir.join(format!("{PRODUCT_NAME}.clap"));
         if staged.exists() {
             remove_path_if_exists(&staged)?;
         }
@@ -517,6 +519,7 @@ fn collect_artifacts(
     wrapper_build_dir: &Path,
     package_dir: &Path,
     formats: &[PackageFormat],
+    profile: BuildProfile,
 ) -> Result<Vec<BuiltArtifact>, String> {
     let mut artifacts = Vec::new();
 
@@ -532,14 +535,14 @@ fn collect_artifacts(
                 });
             }
             PackageFormat::Vst3 => {
-                let path = stage_wrapper_artifact(*format, wrapper_build_dir, package_dir)?;
+                let path = stage_wrapper_artifact(*format, wrapper_build_dir, package_dir, profile)?;
                 artifacts.push(BuiltArtifact {
                     format: *format,
                     path,
                 });
             }
             PackageFormat::Au => {
-                let path = stage_wrapper_artifact(*format, wrapper_build_dir, package_dir)?;
+                let path = stage_wrapper_artifact(*format, wrapper_build_dir, package_dir, profile)?;
                 artifacts.push(BuiltArtifact {
                     format: *format,
                     path,
@@ -760,11 +763,18 @@ fn stage_wrapper_artifact(
     format: PackageFormat,
     wrapper_build_dir: &Path,
     package_dir: &Path,
+    profile: BuildProfile,
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(package_dir).map_err(io_error)?;
     let expected_path = wrapper_build_dir.join(format!("{PRODUCT_NAME}.{}", format.bundle_extension()));
+    // Visual Studio puts its output into a folder per configuration.
+    let multi_config_path = wrapper_build_dir
+        .join(profile.cmake_name())
+        .join(format!("{PRODUCT_NAME}.{}", format.bundle_extension()));
     let built_path = if expected_path.exists() {
         expected_path
+    } else if multi_config_path.exists() {
+        multi_config_path
     } else {
         find_first_matching_artifact(wrapper_build_dir, format.bundle_extension())?
             .ok_or_else(|| format!("failed to locate built {} bundle", format.bundle_extension()))?

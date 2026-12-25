@@ -1,0 +1,4 @@
+# Link the Visual C++ runtime statically, so that the plugin loads on a PC without the redistributable.
+# packaging/clap-wrapper/CMakeLists.txt does the same for the VST3.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
