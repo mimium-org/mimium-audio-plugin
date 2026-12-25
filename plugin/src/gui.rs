@@ -87,7 +87,7 @@ impl MimiumPluginGui {
         let global_settings = Arc::clone(&shared.global_settings);
         let kind = shared.kind;
 
-        let webview = EmbeddedWebviewGui::new(parent, &GUI_CONFIG, move |msg| {
+        let webview = EmbeddedWebviewGui::new(parent, &GUI_CONFIG, Arc::clone(&shared.pending_ui_messages), move |msg| {
             match msg.get("type").and_then(|value| value.as_str()) {
                 Some("set_source") => {
                     eprintln!("[mimium] IPC set_source received");
@@ -332,18 +332,7 @@ impl MimiumPluginGui {
     }
 
     pub fn send_raw_message(&self, json: &str) {
-        let Ok(payload_literal) = serde_json::to_string(json) else {
-            eprintln!("[mimium] failed to encode ui message payload");
-            return;
-        };
-
-        let js = format!(
-            "(() => {{ const handler = window.__onPluginMessage; if (!handler) return; try {{ handler(JSON.parse({payload_literal})); }} catch (error) {{ console.error('mimium ui message parse failed', error); }} }})();"
-        );
-
-        if let Err(error) = self.webview.evaluate_script(&js) {
-            eprintln!("[mimium] webview evaluate_script failed: {error}");
-        }
+        self.webview.send_message(json);
     }
 
     pub fn send_editor_state(&self, source: &str, feedback: &CompileFeedback) {
