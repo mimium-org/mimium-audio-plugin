@@ -103,14 +103,30 @@ jobs:
       CLAP_WRAPPER_ROOT: ${{ github.workspace }}/third_party/clap-wrapper
       APPLE_APPLICATION_SIGNING_IDENTITY: ${{ secrets.APPLE_APPLICATION_SIGNING_IDENTITY }}
       APPLE_INSTALLER_SIGNING_IDENTITY: ${{ secrets.APPLE_INSTALLER_SIGNING_IDENTITY }}
-      APPLE_NOTARY_APPLE_ID: ${{ secrets.APPLE_NOTARY_APPLE_ID }}
-      APPLE_NOTARY_TEAM_ID: ${{ secrets.APPLE_NOTARY_TEAM_ID }}
-      APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
       HAS_APPLE_CERTIFICATES: ${{ secrets.APPLE_CERTIFICATES_P12_BASE64 != '' }}
       CLAP_WRAPPER_AUV2_MANUFACTURER_NAME: Mimium
       CLAP_WRAPPER_AUV2_MANUFACTURER_CODE: Mimi
     steps:
       - uses: actions/checkout@v4
+        with:
+          # All branches, to find out whether a tag is on main.
+          fetch-depth: 0
+
+      # Apple can take hours to answer, so only releases are notarized.
+      - name: Decide on notarization
+        id: notarize
+        run: |
+          value=false
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            if git merge-base --is-ancestor HEAD origin/main; then
+              value=true
+            else
+              echo "::warning::$GITHUB_REF_NAME is not on main, so the installer is not notarized"
+            fi
+          fi
+          echo "notarize: $value"
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+        shell: bash
 
       - name: Import Apple signing certificates
         if: env.HAS_APPLE_CERTIFICATES == 'true'
@@ -162,6 +178,9 @@ jobs:
       - name: Build PKG installer
         env:
           MIMIUM_PLUGIN_VERSION: ${{ steps.version.outputs.value }}
+          APPLE_NOTARY_APPLE_ID: ${{ steps.notarize.outputs.value == 'true' && secrets.APPLE_NOTARY_APPLE_ID || '' }}
+          APPLE_NOTARY_TEAM_ID: ${{ steps.notarize.outputs.value == 'true' && secrets.APPLE_NOTARY_TEAM_ID || '' }}
+          APPLE_NOTARY_PASSWORD: ${{ steps.notarize.outputs.value == 'true' && secrets.APPLE_NOTARY_PASSWORD || '' }}
         run: |
           mkdir -p target/installer/macos
           ./packaging/write-signing-json.sh "$RUNNER_TEMP/signing.json"

@@ -91,7 +91,8 @@ The installer build workflow is defined in [package-installers.yml](.github/work
 
 - Windows: builds `.msi` and installs into `Common Files\CLAP\Mimium Audio Plugin` and `Common Files\VST3`. The VST3 loads the installed CLAP, so the CLAP is always installed.
 - macOS (Apple silicon only): builds `.pkg`, and a package that uninstalls it. It installs into `/Library/Audio/Plug-Ins/CLAP`, `/Library/Audio/Plug-Ins/VST3`, and `/Library/Audio/Plug-Ins/Components`
-- The macOS workflow signs when Apple certificates are provided, and runs notarize + staple when notarization secrets are configured. Without certificates the bundles are signed ad hoc
+- The macOS workflow signs when Apple certificates are provided. Without certificates the bundles are signed ad hoc
+- Only releases are notarized and stapled: runs for a `v*` tag whose commit is on `main`, when the notarization secrets are configured. macOS blocks the packages of other runs after a download, until you allow them in System Settings > Privacy & Security
 
 To build an installer locally, [install Kompou](https://github.com/cocotone/kompou/blob/main/docs/install.md) and run, after `xtask package --release --all-formats`:
 
