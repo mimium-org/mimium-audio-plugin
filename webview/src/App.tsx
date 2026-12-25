@@ -49,6 +49,8 @@ const DEFAULT_KNOBS = Array.from({ length: 8 }, (_, index) => ({
   index,
   name: `Knob ${index + 1}`,
   value: 0.5,
+  min: 0,
+  max: 1,
 }));
 
 const LOGO_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoSvg)}`;
@@ -497,7 +499,7 @@ function App() {
             <div key={knob.index} className="knob-mini">
               <div className="knob-mini-meta">
                 <span>#{knob.index + 1}</span>
-                <span>{knob.value.toFixed(2)}</span>
+                <span>{(knob.min + knob.value * (knob.max - knob.min)).toFixed(2)}</span>
               </div>
               <div className="knob-canvas-wrap">
                 <DawKnob

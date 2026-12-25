@@ -6,6 +6,7 @@ use clack_plugin::events::event_types::ParamValueEvent;
 use clack_plugin::events::io::OutputEvents;
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::ClapId;
+use serde::Deserialize;
 use std::array;
 use std::ffi::CStr;
 use std::fmt::Write as _;
@@ -16,16 +17,35 @@ pub const KNOB_COUNT: usize = 8;
 pub const KNOB_MIN_VALUE: f64 = 0.0;
 pub const KNOB_MAX_VALUE: f64 = 1.0;
 
+/// What the positions 0 and 1 of a knob mean, and the position it starts at.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct KnobRange {
+    pub min: f64,
+    pub max: f64,
+    pub initial: f64,
+}
+
+impl KnobRange {
+    const UNUSED: Self = Self {
+        min: KNOB_MIN_VALUE,
+        max: KNOB_MAX_VALUE,
+        initial: 0.5,
+    };
+}
+
 pub struct KnobBank {
     values: [AtomicU64; KNOB_COUNT],
     names: Mutex<[String; KNOB_COUNT]>,
+    /// Of the current program, which has the limits in its code too.
+    ranges: Mutex<[KnobRange; KNOB_COUNT]>,
 }
 
 impl KnobBank {
     pub fn new() -> Self {
         Self {
-            values: array::from_fn(|_| AtomicU64::new((0.5f64).to_bits())),
+            values: array::from_fn(|_| AtomicU64::new(KnobRange::UNUSED.initial.to_bits())),
             names: Mutex::new(array::from_fn(|index| format!("Knob {}", index + 1))),
+            ranges: Mutex::new([KnobRange::UNUSED; KNOB_COUNT]),
         }
     }
 
@@ -44,6 +64,42 @@ impl KnobBank {
         if let Ok(mut current) = self.names.lock() {
             *current = names;
         }
+    }
+
+    /// Takes the controls of a compiled program. A knob starts at the initial value when it gets another control,
+    /// and follows a change of the initial value as long as nobody has moved it.
+    pub fn assign(&self, names: &[String; KNOB_COUNT], ranges: &[KnobRange; KNOB_COUNT]) {
+        let current = self.snapshot_names();
+        for index in 0..KNOB_COUNT {
+            let same_control = current[index].eq_ignore_ascii_case(&names[index]);
+            if !same_control || self.value(index) == self.range(index).initial {
+                self.set_value(index, ranges[index].initial);
+            }
+        }
+        self.set_names(names.clone());
+        if let Ok(mut current) = self.ranges.lock() {
+            *current = *ranges;
+        }
+    }
+
+    /// Sets the knobs of a saved state. They stay where they are when its program is assigned.
+    pub fn restore_values(&self, values: &[f64]) {
+        for (index, value) in values.iter().enumerate() {
+            self.set_value(index, *value);
+        }
+        if let Ok(mut ranges) = self.ranges.lock() {
+            for range in ranges.iter_mut() {
+                range.initial = f64::NAN;
+            }
+        }
+    }
+
+    pub fn range(&self, index: usize) -> KnobRange {
+        self.ranges
+            .lock()
+            .ok()
+            .and_then(|ranges| ranges.get(index).copied())
+            .unwrap_or(KnobRange::UNUSED)
     }
 
     pub fn set_name(&self, index: usize, name: String) {
@@ -108,6 +164,11 @@ pub fn normalize_name(index: usize, candidate: &str) -> String {
     }
 }
 
+/// The value of a knob in the range of its control.
+pub fn scale(value: f64, min: f64, max: f64) -> f64 {
+    min + value * (max - min)
+}
+
 pub fn param_id_for_index(index: usize) -> ClapId {
     ClapId::new((index + 1) as u32)
 }
@@ -141,7 +202,7 @@ impl PluginMainThreadParams for MimiumPluginMainThread<'_> {
             module: b"Controls",
             min_value: KNOB_MIN_VALUE,
             max_value: KNOB_MAX_VALUE,
-            default_value: 0.5,
+            default_value: self.shared.knobs.range(index).initial,
         });
     }
 
@@ -157,15 +218,17 @@ impl PluginMainThreadParams for MimiumPluginMainThread<'_> {
         writer: &mut ParamDisplayWriter,
     ) -> std::fmt::Result {
         let index = param_index_from_id(param_id).ok_or(std::fmt::Error)?;
+        let range = self.shared.knobs.range(index);
+        let value = scale(value, range.min, range.max);
         write!(writer, "{}: {:.3}", self.shared.knobs.name(index), value)
     }
 
     fn text_to_value(&mut self, param_id: ClapId, text: &CStr) -> Option<f64> {
-        param_index_from_id(param_id)?;
+        let range = self.shared.knobs.range(param_index_from_id(param_id)?);
         text.to_str()
             .ok()
             .and_then(|raw| raw.trim().parse::<f64>().ok())
-            .map(|value| value.clamp(KNOB_MIN_VALUE, KNOB_MAX_VALUE))
+            .map(|value| ((value - range.min) / (range.max - range.min)).clamp(KNOB_MIN_VALUE, KNOB_MAX_VALUE))
     }
 
     fn flush(
@@ -178,5 +241,48 @@ impl PluginMainThreadParams for MimiumPluginMainThread<'_> {
                 let _ = self.shared.knobs.set_from_param_event(value);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn assign(knobs: &KnobBank, name: &str, max: f64, initial: f64) {
+        let mut names = knobs.snapshot_names();
+        let mut ranges = [KnobRange::UNUSED; KNOB_COUNT];
+        names[0] = name.to_string();
+        ranges[0] = KnobRange { min: 0.0, max, initial };
+        knobs.assign(&names, &ranges);
+    }
+
+    #[test]
+    fn a_moved_knob_stays_until_it_gets_another_control() {
+        let knobs = KnobBank::new();
+        assign(&knobs, "Freq", 440.0, 0.5);
+        assert_eq!(knobs.value(0), 0.5);
+        knobs.set_value(0, 0.75);
+        assign(&knobs, "Freq", 440.0, 0.5);
+        assert_eq!(knobs.value(0), 0.75);
+        assign(&knobs, "Gain", 1.0, 0.2);
+        assert_eq!(knobs.value(0), 0.2);
+    }
+
+    #[test]
+    fn an_unmoved_knob_follows_the_initial_value() {
+        let knobs = KnobBank::new();
+        assign(&knobs, "Gain", 1.0, 0.2);
+        assign(&knobs, "Gain", 1.0, 0.3);
+        assert_eq!(knobs.value(0), 0.3);
+    }
+
+    #[test]
+    fn restored_values_stay() {
+        let knobs = KnobBank::new();
+        assign(&knobs, "Gain", 1.0, 0.2);
+        // By chance the initial value of the program before.
+        knobs.restore_values(&[0.2]);
+        assign(&knobs, "Gain", 1.0, 0.3);
+        assert_eq!(knobs.value(0), 0.2);
     }
 }

@@ -58,6 +58,8 @@ struct KnobUiState {
     index: usize,
     name: String,
     value: f64,
+    min: f64,
+    max: f64,
 }
 
 #[derive(Serialize)]
@@ -482,10 +484,15 @@ fn push_ui_message(queue: &std::sync::Mutex<Vec<String>>, json: String) {
 fn snapshot_knobs(knobs: &KnobBank) -> Vec<KnobUiState> {
     let names = knobs.snapshot_names();
     (0..KNOB_COUNT)
-        .map(|index| KnobUiState {
-            index,
-            name: names[index].clone(),
-            value: knobs.value(index),
+        .map(|index| {
+            let range = knobs.range(index);
+            KnobUiState {
+                index,
+                name: names[index].clone(),
+                value: knobs.value(index),
+                min: range.min,
+                max: range.max,
+            }
         })
         .collect()
 }

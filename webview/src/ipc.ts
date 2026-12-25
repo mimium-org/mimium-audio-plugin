@@ -66,7 +66,10 @@ export type PluginMessage =
       knobs: Array<{
         index: number;
         name: string;
+        // From 0 to 1; min and max are what these stand for in the program.
         value: number;
+        min: number;
+        max: number;
       }>;
     }
   | {

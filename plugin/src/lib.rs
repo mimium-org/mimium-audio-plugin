@@ -10,7 +10,7 @@ use clack_extensions::audio_ports::{
 };
 use clack_extensions::gui::PluginGui;
 use clack_extensions::note_ports::PluginNotePorts;
-use clack_extensions::params::PluginParams;
+use clack_extensions::params::{HostParams, ParamRescanFlags, PluginParams};
 use clack_extensions::state::{HostState, PluginState, PluginStateImpl};
 use clack_extensions::timer::{HostTimer, PluginTimer, PluginTimerImpl, TimerId};
 use clack_plugin::prelude::*;
@@ -72,10 +72,13 @@ impl DefaultPluginFactory for MimiumPlugin {
             Arc::clone(&knobs),
             Some(global_settings.library_path.as_str()),
         ) {
-            Ok(program) => (
-                Some(program),
-                CompileFeedback::success("Compiled initial mimium program."),
-            ),
+            Ok(program) => {
+                knobs.assign(&program.resolved_knob_names, &program.resolved_knob_ranges);
+                (
+                    Some(program),
+                    CompileFeedback::success("Compiled initial mimium program."),
+                )
+            }
             Err(error) => {
                 eprintln!("failed to compile default mimium source: {error}");
                 (
@@ -105,12 +108,14 @@ impl DefaultPluginFactory for MimiumPlugin {
         host: HostMainThreadHandle<'a>,
         shared: &'a Self::Shared<'a>,
     ) -> Result<Self::MainThread<'a>, PluginError> {
+        let host_params = host.get_extension::<HostParams>();
         let host_state = host.get_extension::<HostState>();
         let host_timer = host.get_extension::<HostTimer>();
         Ok(MimiumPluginMainThread {
             shared,
             gui: None,
             host,
+            host_params,
             host_state,
             host_timer,
             ui_timer_id: None,
@@ -137,6 +142,7 @@ pub struct MimiumPluginMainThread<'a> {
     pub(crate) shared: &'a MimiumPluginShared,
     pub(crate) gui: Option<MimiumPluginGui>,
     pub(crate) host: HostMainThreadHandle<'a>,
+    pub(crate) host_params: Option<HostParams>,
     pub(crate) host_state: Option<HostState>,
     pub(crate) host_timer: Option<HostTimer>,
     pub(crate) ui_timer_id: Option<TimerId>,
@@ -147,7 +153,15 @@ impl<'a> PluginMainThread<'a, MimiumPluginShared> for MimiumPluginMainThread<'a>
         if let Ok(mut results) = self.shared.pending_compile_results.lock() {
             for result in results.drain(..) {
                 if let Some(program) = result.program {
-                    self.shared.knobs.set_names(program.resolved_knob_names.clone());
+                    self.shared
+                        .knobs
+                        .assign(&program.resolved_knob_names, &program.resolved_knob_ranges);
+                    if let Some(params) = self.host_params {
+                        params.rescan(
+                            &mut self.host,
+                            ParamRescanFlags::INFO | ParamRescanFlags::VALUES | ParamRescanFlags::TEXT,
+                        );
+                    }
                     if let Ok(mut pending) = self.shared.pending_program.lock() {
                         *pending = Some(program);
                     }
@@ -268,9 +282,7 @@ impl PluginStateImpl for MimiumPluginMainThread<'_> {
         }
 
         if let Some(values) = state.knob_values {
-            for (index, value) in values.into_iter().enumerate() {
-                self.shared.knobs.set_value(index, value);
-            }
+            self.shared.knobs.restore_values(&values);
         }
 
         if let Ok(mut current) = self.shared.current_source.lock() {
@@ -290,7 +302,9 @@ impl PluginStateImpl for MimiumPluginMainThread<'_> {
             Some(library_path.as_str()),
         ) {
             Ok(program) => {
-                self.shared.knobs.set_names(program.resolved_knob_names.clone());
+                self.shared
+                    .knobs
+                    .assign(&program.resolved_knob_names, &program.resolved_knob_ranges);
                 if let Ok(mut pending) = self.shared.pending_program.lock() {
                     *pending = Some(program);
                 }
