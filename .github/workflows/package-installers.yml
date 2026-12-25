@@ -96,7 +96,7 @@ jobs:
 
   macos:
     name: macOS PKG
-    runs-on: macos-14
+    runs-on: macos-26
     env:
       # The oldest macOS that packaging/installer.ts accepts.
       MACOSX_DEPLOYMENT_TARGET: "13.0"
