@@ -73,6 +73,11 @@ export default defineProduct({
           CompilerWorker: { directory: "CLAPPLUGIN", feature: "CLAP", file: `${payload}/mimium-compiler-worker.exe` },
         }),
   },
+  // Windows only: without dialogs the installer closes without saying that it is done.
+  ui: {
+    dialogs: "simple",
+    exitText: "Rescan the plug-ins in your DAW to use [ProductName].",
+  },
   macos: {
     pkg: {
       identifier: "org.mimium.mimium-audio-plugin",
