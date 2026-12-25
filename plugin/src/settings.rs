@@ -1,3 +1,4 @@
+use crate::stdlib;
 use serde::{Deserialize, Serialize};
 use std::env;
 use std::fs;
@@ -52,6 +53,19 @@ pub(crate) fn save_global_settings(settings: &GlobalSettings) -> Result<(), Stri
     let path = settings_file_path();
     let serialized = serde_json::to_string_pretty(settings).map_err(|error| error.to_string())?;
     fs::write(path, serialized).map_err(|error| error.to_string())
+}
+
+/// Writes the bundled standard library to `~/.mimium/lib` when there is none yet.
+pub(crate) fn ensure_default_library() {
+    let Some(lib_dir) = settings_root_dir().map(|root| root.join("lib")) else {
+        return;
+    };
+    if let Err(error) = stdlib::install_if_missing(&lib_dir) {
+        eprintln!(
+            "[mimium] failed to install the standard library into {}: {error}",
+            lib_dir.display()
+        );
+    }
 }
 
 fn settings_file_path() -> PathBuf {

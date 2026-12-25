@@ -2,7 +2,7 @@ use crate::gui::{queue_editor_state, queue_knob_state, MimiumPluginGui};
 use crate::mimium::{compile_program, CompileFeedback};
 use crate::params::KnobBank;
 use crate::processor::MimiumPluginAudioProcessor;
-use crate::settings::load_global_settings;
+use crate::settings::{ensure_default_library, load_global_settings};
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
     PluginAudioPortsImpl,
@@ -24,6 +24,7 @@ mod mimium;
 mod params;
 mod processor;
 mod settings;
+mod stdlib;
 mod webview_gui;
 
 const MAX_PERSISTED_STATE_BYTES: usize = 1024 * 1024;
@@ -59,6 +60,7 @@ impl DefaultPluginFactory for MimiumPlugin {
     fn new_shared(_host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
         let knobs = Arc::new(KnobBank::new());
         let global_settings = load_global_settings();
+        ensure_default_library();
         let source = mimium::DEFAULT_SOURCE.to_string();
         let (pending_program, compile_feedback) = match compile_program(
             &source,

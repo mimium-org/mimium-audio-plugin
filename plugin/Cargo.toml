@@ -20,3 +20,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
 wry = { git = "https://github.com/tomoyanonymous/wry.git", rev = "c94c79dc4502d02a964f370f7babcdcb25547485" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading"] }
