@@ -56,7 +56,7 @@ const features: { [id: string]: FeatureSpec<string, string> } = mac
 export default defineProduct({
   product: {
     name: NAME,
-    manufacturer: "mimium",
+    manufacturer: "mimium development community",
     version,
     upgradeCode: "{3C77A038-8A37-4348-BB84-45A2C452A64B}",
     scope: "perMachine",

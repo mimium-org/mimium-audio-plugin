@@ -452,7 +452,7 @@ fn configure_wrapper_project(
             .arg("-DCLAP_WRAPPER_BUILD_AUV2=ON")
             .arg(format!(
                 "-DCLAP_WRAPPER_AUV2_MANUFACTURER_NAME={}",
-                env_or_default("CLAP_WRAPPER_AUV2_MANUFACTURER_NAME", "Mimium")
+                env_or_default("CLAP_WRAPPER_AUV2_MANUFACTURER_NAME", "mimium development community")
             ))
             .arg(format!(
                 "-DCLAP_WRAPPER_AUV2_MANUFACTURER_CODE={}",

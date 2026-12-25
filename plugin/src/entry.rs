@@ -20,12 +20,17 @@ impl PluginKind {
     /// Hosts find the plugins of a saved project by the ID here and by the codes in `audio_unit`, so neither may
     /// change after a release.
     fn descriptor(self) -> PluginDescriptor {
-        match self {
+        let descriptor = match self {
             Self::Instrument => PluginDescriptor::new("org.mimium.mimium-audio-plugin", "Mimium Audio Plugin")
                 .with_features([INSTRUMENT, SYNTHESIZER, STEREO]),
             Self::Effect => PluginDescriptor::new("org.mimium.mimium-audio-plugin-fx", "Mimium Audio Plugin FX")
                 .with_features([AUDIO_EFFECT, STEREO]),
-        }
+        };
+        // The Audio Unit takes its vendor from xtask.
+        descriptor
+            .with_vendor("mimium development community")
+            .with_version(env!("CARGO_PKG_VERSION"))
+            .with_url("https://github.com/mimium-org/mimium-audio-plugin")
     }
 
     /// The type and subtype of the Audio Unit.
