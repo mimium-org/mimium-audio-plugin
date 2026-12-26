@@ -10,10 +10,10 @@ const mac = target() !== "msi";
 const NAME = "Mimium Audio Plugin";
 const payload = env("MIMIUM_PACKAGE_DIR", "../target/package/release");
 
-// The version of plugin/Cargo.toml, which the workflow reads.
+// The version of Cargo.toml, which the workflow reads.
 const version = env("MIMIUM_PLUGIN_VERSION") as ProductVersion | undefined;
 if (!version) {
-  throw new Error("set MIMIUM_PLUGIN_VERSION to the version in plugin/Cargo.toml");
+  throw new Error("set MIMIUM_PLUGIN_VERSION to the version in Cargo.toml");
 }
 
 // VST3 is a bundle on both platforms. CLAP is a bundle on macOS, and a DLL on Windows.
