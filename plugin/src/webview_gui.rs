@@ -121,8 +121,9 @@ impl EmbeddedWebviewGui {
         // Without a folder of its own, WebView2 writes next to the program of the host, where it has no permission.
         #[cfg(windows)]
         let mut web_context = wry::WebContext::new(Some(webview_data_dir()));
+        // wry gives up on the whole webview when the window cannot take the focus. A click gives it the focus later.
         #[cfg(windows)]
-        let builder = WebViewBuilder::new_with_web_context(&mut web_context);
+        let builder = WebViewBuilder::new_with_web_context(&mut web_context).with_focused(false);
         #[cfg(not(windows))]
         let builder = WebViewBuilder::new();
 
@@ -370,12 +371,22 @@ mod tests {
     use super::*;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        CreateWindowExW, DispatchMessageW, PeekMessageW, TranslateMessage, MSG, PM_REMOVE, WS_DISABLED,
+        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
 
     #[test]
     fn the_page_loads_and_sends_messages() {
+        open_the_page(WS_VISIBLE);
+    }
+
+    /// Such a window cannot take the focus, which must not stop the editor from opening.
+    #[test]
+    fn the_page_loads_in_a_disabled_window() {
+        open_the_page(WS_DISABLED);
+    }
+
+    fn open_the_page(style: u32) {
         let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
         // SAFETY: the class name ends with 0, and all other pointers may be null.
         let hwnd = unsafe {
@@ -383,7 +394,7 @@ mod tests {
                 0,
                 class.as_ptr(),
                 class.as_ptr(),
-                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                WS_OVERLAPPEDWINDOW | style,
                 0,
                 0,
                 1200,
