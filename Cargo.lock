@@ -1966,6 +1966,7 @@ dependencies = [
  "libc",
  "mimium-lang",
  "mimium-plugin-macros",
+ "objc2",
  "objc2-app-kit",
  "raw-window-handle",
  "serde",
