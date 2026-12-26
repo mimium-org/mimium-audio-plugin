@@ -93,6 +93,10 @@ jobs:
       - name: Build plugin packages
         run: cargo run --manifest-path xtask/Cargo.toml -- package --release --all-formats
 
+      # Opens the editor in a real window, which no other step does.
+      - name: Test the plugin
+        run: cargo test --release -p mimium-audio-plugin -p mimium-compiler-worker
+
       - name: Install Kompou
         run: irm "https://raw.githubusercontent.com/cocotone/kompou/$env:KOMPOU_COMMIT/install.ps1" | iex
         shell: pwsh

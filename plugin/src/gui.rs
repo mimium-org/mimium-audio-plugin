@@ -76,6 +76,13 @@ struct ExampleSummary {
     filename: String,
 }
 
+fn scaled_size(scale: f64) -> GuiSize {
+    GuiSize {
+        width: (GUI_CONFIG.width as f64 * scale).round() as u32,
+        height: (GUI_CONFIG.height as f64 * scale).round() as u32,
+    }
+}
+
 pub struct MimiumPluginGui {
     webview: EmbeddedWebviewGui,
 }
@@ -83,6 +90,7 @@ pub struct MimiumPluginGui {
 impl MimiumPluginGui {
     pub fn new(
         parent: Window<'_>,
+        size: GuiSize,
         shared: &MimiumPluginShared,
     ) -> Result<Self, PluginError> {
         let current_source = Arc::clone(&shared.current_source);
@@ -95,7 +103,7 @@ impl MimiumPluginGui {
         let global_settings = Arc::clone(&shared.global_settings);
         let kind = shared.kind;
 
-        let webview = EmbeddedWebviewGui::new(parent, &GUI_CONFIG, Arc::clone(&shared.pending_ui_messages), move |msg| {
+        let webview = EmbeddedWebviewGui::new(parent, &GUI_CONFIG, size, Arc::clone(&shared.pending_ui_messages), move |msg| {
             match msg.get("type").and_then(|value| value.as_str()) {
                 Some("set_source") => {
                     eprintln!("[mimium] IPC set_source received");
@@ -521,15 +529,26 @@ impl<'a> PluginGuiImpl for MimiumPluginMainThread<'a> {
         self.gui = None;
     }
 
-    fn set_scale(&mut self, _scale: f64) -> Result<(), PluginError> {
+    /// Hosts give a scale where sizes are physical pixels, as on Windows. Some give it after they opened the window.
+    fn set_scale(&mut self, scale: f64) -> Result<(), PluginError> {
+        if cfg!(target_os = "macos") || !(0.5..=8.0).contains(&scale) || scale == self.gui_scale {
+            return Ok(());
+        }
+        self.gui_scale = scale;
+        if let Some(gui) = &self.gui {
+            let size = scaled_size(scale);
+            gui.resize(size);
+            if let Some(host_gui) = self.host.get_extension::<HostGui>() {
+                if let Err(error) = host_gui.request_resize(&self.host.shared(), size.width, size.height) {
+                    eprintln!("[mimium] the host did not resize the window: {error}");
+                }
+            }
+        }
         Ok(())
     }
 
     fn get_size(&mut self) -> Option<GuiSize> {
-        Some(GuiSize {
-            width: GUI_CONFIG.width,
-            height: GUI_CONFIG.height,
-        })
+        Some(scaled_size(self.gui_scale))
     }
 
     fn set_size(&mut self, size: GuiSize) -> Result<(), PluginError> {
@@ -540,7 +559,7 @@ impl<'a> PluginGuiImpl for MimiumPluginMainThread<'a> {
     }
 
     fn set_parent(&mut self, window: Window) -> Result<(), PluginError> {
-        self.gui = Some(MimiumPluginGui::new(window, self.shared)?);
+        self.gui = Some(MimiumPluginGui::new(window, scaled_size(self.gui_scale), self.shared)?);
 
         if self.ui_timer_id.is_none() {
             if let Some(timer_ext) = self.host_timer {
