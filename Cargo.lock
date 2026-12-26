@@ -1969,6 +1969,7 @@ dependencies = [
  "raw-window-handle",
  "serde",
  "serde_json",
+ "state-tree",
  "url",
  "windows-sys 0.61.2",
  "wry",
@@ -1983,13 +1984,14 @@ dependencies = [
  "mimium-plugin-macros",
  "serde",
  "serde_json",
+ "state-tree",
 ]
 
 [[package]]
 name = "mimium-lang"
-version = "4.1.1"
+version = "4.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8cfd9c2d7ed67818848d844c04aab4ea2297bd3aca200dac82d8b46bdd2475b"
+checksum = "d135cb6a76fcc85cec98f90b5d80c38f1456bbb1eb87984ffdfb37cf3dca0c99"
 dependencies = [
  "ariadne",
  "bincode",
@@ -2015,9 +2017,9 @@ dependencies = [
 
 [[package]]
 name = "mimium-plugin-macros"
-version = "4.1.1"
+version = "4.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d3eec3793e5aa0b4dcabe59125e4927d5978d775b1a740e2c67c4ffe5d95521"
+checksum = "634853ba171f52e93027a6b5fa9beae5d06c1fc8a7122fa76429a86b3542a660"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2954,9 +2956,9 @@ dependencies = [
 
 [[package]]
 name = "state-tree"
-version = "4.1.1"
+version = "4.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "604d5c2195d05dffac722de6d3975e85ec93eab90669f6cad34b9dd4388fe203"
+checksum = "c9084dacc21ffaa990b220cc73ee16f97a15f9ee98122bbf03a9d60f43b319c8"
 dependencies = [
  "itertools 0.13.0",
  "log",

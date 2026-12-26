@@ -14,6 +14,8 @@ export type PluginCommand =
     }
   | {
       type: "compile_source";
+      // The user has only stopped typing. The plugin ignores this while the host plays.
+      automatic: boolean;
     }
   | {
       type: "request_state";
@@ -53,6 +55,16 @@ export type PluginMessage =
       source: string;
       ok: boolean;
       message: string;
+    }
+  | {
+      type: "compile_result";
+      source: string;
+      ok: boolean;
+      message: string;
+    }
+  | {
+      type: "transport";
+      playing: boolean;
     }
   | {
       type: "clipboard_read_result";
@@ -123,8 +135,8 @@ export function setSource(source: string): void {
   sendToPlugin({ type: "set_source", source });
 }
 
-export function compileSource(): void {
-  sendToPlugin({ type: "compile_source" });
+export function compileSource(automatic: boolean): void {
+  sendToPlugin({ type: "compile_source", automatic });
 }
 
 export function requestState(): void {

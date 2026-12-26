@@ -17,6 +17,7 @@ use mimium_plugin_macros::mimium_plugin_fn;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 
 const GET_SLIDER_FN: &str = "__get_slider";
 const KNOB_COUNT: usize = 8;
@@ -37,6 +38,11 @@ struct CompileResponse {
     ext_fns: Vec<SerializableExtFunTypeInfo>,
     resolved_knob_names: Vec<String>,
     resolved_knob_ranges: Vec<KnobRange>,
+    /// The knobs that the program has a `Control!` for.
+    claimed_knobs: Vec<bool>,
+    plays_notes: bool,
+    /// Which state the program keeps, in the encoding of `state_tree::codec`.
+    state_skeleton: Option<Vec<u8>>,
 }
 
 /// What the positions 0 and 1 of a knob mean, and the position it starts at.
@@ -86,6 +92,7 @@ enum SerializableWasmValType {
 struct ControlCompileResult {
     slot_names: [String; KNOB_COUNT],
     ranges: [KnobRange; KNOB_COUNT],
+    claimed: [bool; KNOB_COUNT],
     overflow_labels: Vec<String>,
     invalid_labels: Vec<String>,
 }
@@ -116,6 +123,7 @@ impl ControlSystemPlugin {
         ControlCompileResult {
             slot_names: self.slot_names.clone(),
             ranges: self.ranges,
+            claimed: std::array::from_fn(|index| self.claimed_slots.contains(&index)),
             overflow_labels,
             invalid_labels: self.invalid_labels.clone(),
         }
@@ -370,14 +378,14 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
         ));
     }
 
-    let midi_errors = ctx
+    let (midi_errors, plays_notes) = ctx
         .get_system_plugins_mut()
         .find_map(|plugin| {
             let mut plugin_ref = plugin.borrow_inner_mut();
             plugin_ref
                 .as_any_mut()
                 .downcast_mut::<MidiSystemPlugin>()
-                .map(|midi| midi.errors().join("\n"))
+                .map(|midi| (midi.errors().join("\n"), midi.plays_notes()))
         })
         .unwrap_or_default();
     if !midi_errors.is_empty() {
@@ -409,8 +417,30 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
         ext_fns,
         resolved_knob_names: compile_result.slot_names.to_vec(),
         resolved_knob_ranges: compile_result.ranges.to_vec(),
+        claimed_knobs: compile_result.claimed.to_vec(),
+        plays_notes,
+        state_skeleton: wasm_output.dsp_state_skeleton.as_ref().map(state_tree::codec::encode),
     })
 }
+
+impl CompileResponse {
+    fn error(message: String) -> Self {
+        Self {
+            ok: false,
+            message,
+            wasm_base64: None,
+            io_channels: None,
+            ext_fns: Vec::new(),
+            resolved_knob_names: Vec::new(),
+            resolved_knob_ranges: Vec::new(),
+            claimed_knobs: Vec::new(),
+            plays_notes: false,
+            state_skeleton: None,
+        }
+    }
+}
+
+const COMPILER_FAILED: &str = "mimium could not compile this code and gave no reason. Check the last change.";
 
 fn main() {
     let stdin = std::io::stdin();
@@ -418,15 +448,7 @@ fn main() {
 
     while let Some(line_result) = lines.next() {
         let Ok(line) = line_result else {
-            let _ = write_response(CompileResponse {
-                ok: false,
-                message: "failed to read compile request".to_string(),
-                wasm_base64: None,
-                io_channels: None,
-                ext_fns: Vec::new(),
-                resolved_knob_names: Vec::new(),
-                resolved_knob_ranges: Vec::new(),
-            });
+            let _ = write_response(CompileResponse::error("failed to read compile request".to_string()));
             break;
         };
 
@@ -436,27 +458,17 @@ fn main() {
 
         let request = serde_json::from_str::<CompileRequest>(&line);
         let response = match request {
-            Ok(req) => match compile(req) {
-                Ok(ok) => ok,
-                Err(error) => CompileResponse {
-                    ok: false,
-                    message: error,
-                    wasm_base64: None,
-                    io_channels: None,
-                    ext_fns: Vec::new(),
-                    resolved_knob_names: Vec::new(),
-                    resolved_knob_ranges: Vec::new(),
-                },
+            Ok(req) => match catch_unwind(AssertUnwindSafe(|| compile(req))) {
+                Ok(Ok(ok)) => ok,
+                Ok(Err(error)) => CompileResponse::error(error),
+                Err(_) => {
+                    // Code that is half typed can break mimium itself. The plugin starts a new worker, since this
+                    // one may be left in a bad state.
+                    let _ = write_response(CompileResponse::error(COMPILER_FAILED.to_string()));
+                    break;
+                }
             },
-            Err(error) => CompileResponse {
-                ok: false,
-                message: format!("invalid compile request: {error}"),
-                wasm_base64: None,
-                io_channels: None,
-                ext_fns: Vec::new(),
-                resolved_knob_names: Vec::new(),
-                resolved_knob_ranges: Vec::new(),
-            },
+            Err(error) => CompileResponse::error(format!("invalid compile request: {error}")),
         };
 
         if write_response(response).is_err() {

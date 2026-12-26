@@ -99,6 +99,10 @@ impl NoteTracker {
         }
     }
 
+    pub(crate) fn is_key_held(&self) -> bool {
+        self.sounding.iter().any(Option::is_some)
+    }
+
     /// Stops all notes. The pitches stay, for the release of the sounds.
     pub(crate) fn release_all(&mut self) {
         for channel in 0..CHANNELS {

@@ -38,6 +38,12 @@ const DEFAULT_KNOBS = Array.from({ length: 8 }, (_, index) => ({
   max: 1,
 }));
 
+const COMPILE_KEY = navigator.platform.startsWith("Mac") ? "⌘Enter" : "Ctrl+Enter";
+// After the last change of the code.
+const SAVE_DELAY_MS = 350;
+const COMPILE_DELAY_MS = 800;
+const COMPILED_NOTE_MS = 2000;
+
 const LOGO_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoSvg)}`;
 function App() {
   const [source, setSourceText] = useState("");
@@ -64,11 +70,17 @@ function App() {
   const [compileStatus, setCompileStatus] = useState<"idle" | "pending" | "ok" | "error">(
     "idle"
   );
-  const compileStatusRef = useRef<"idle" | "pending" | "ok" | "error">("idle");
+  // The code of the last compilation, to tell whether the editor has changes.
+  const [compiledSource, setCompiledSource] = useState<string | null>(null);
+  const [isPlaying, setIsPlaying] = useState(false);
   const lastSentSourceRef = useRef<string | null>(null);
 
   useEffect(() => {
-    compileStatusRef.current = compileStatus;
+    if (compileStatus !== "ok") {
+      return;
+    }
+    const timer = window.setTimeout(() => setCompileStatus("idle"), COMPILED_NOTE_MS);
+    return () => window.clearTimeout(timer);
   }, [compileStatus]);
 
   useEffect(() => {
@@ -153,6 +165,15 @@ function App() {
 
     const disposable = editor.onDidChangeModelContent(() => {
       setSourceText(editor.getValue());
+    });
+
+    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
+      const value = editor.getValue();
+      lastSentSourceRef.current = value;
+      setSource(value);
+      setCompileError(null);
+      setCompileStatus("pending");
+      compileSource(false);
     });
 
     let pendingPasteRequestId: string | null = null;
@@ -260,22 +281,26 @@ function App() {
         return;
       }
 
+      if (message.type === "transport") {
+        setIsPlaying(message.playing);
+        return;
+      }
+
+      if (message.type === "compile_result") {
+        setCompiledSource(message.source);
+        setCompileError(message.ok ? null : message.message);
+        setCompileStatus(message.ok ? "ok" : "error");
+        return;
+      }
+
       if (message.type !== "editor_state") {
         return;
       }
 
       hasInitialStateRef.current = true;
-      if (message.ok) {
-        setCompileError(null);
-        if (compileStatusRef.current === "pending") {
-          setCompileStatus("ok");
-        }
-      } else {
-        setCompileError(message.message);
-        if (compileStatusRef.current === "pending") {
-          setCompileStatus("error");
-        }
-      }
+      setCompileError(message.ok ? null : message.message);
+      setCompiledSource(message.source);
+      lastSentSourceRef.current = message.source;
 
       if (message.source !== editor.getValue()) {
         skipNextSyncCompileRef.current = true;
@@ -308,16 +333,18 @@ function App() {
       return;
     }
 
-    const timer = window.setTimeout(() => {
+    const saveTimer = window.setTimeout(() => {
       if (lastSentSourceRef.current === source) {
         return;
       }
       lastSentSourceRef.current = source;
       setSource(source);
-    }, 350);
+    }, SAVE_DELAY_MS);
+    const compileTimer = window.setTimeout(() => compileSource(true), COMPILE_DELAY_MS);
 
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(saveTimer);
+      window.clearTimeout(compileTimer);
     };
   }, [source]);
 
@@ -342,16 +369,12 @@ function App() {
     saveGlobalSettings(libraryPath);
   };
 
-  const handleCompile = () => {
-    setCompileError(null);
-    setCompileStatus("pending");
-    compileSource();
-  };
-
   const handleLoadExample = (filename: string) => {
     loadExample(filename);
     setIsExamplesOpen(false);
   };
+
+  const hasChanges = compiledSource !== null && source !== compiledSource;
 
   return (
     <div className="page">
@@ -366,14 +389,6 @@ function App() {
           ☰
         </button>
         <img className="logo-image" src={LOGO_URL} alt="mimium" />
-        <button
-          className="chrome-icon-button compile"
-          onClick={handleCompile}
-          title="Compile"
-          aria-label="Compile"
-        >
-          ▶
-        </button>
         <button
           className="chrome-icon-button right"
           onClick={() => setIsSettingsOpen(true)}
@@ -464,6 +479,11 @@ function App() {
       {!compileError && compileStatus === "ok" && (
         <aside className="compile-float" aria-live="polite">
           Compiled.
+        </aside>
+      )}
+      {!compileError && compileStatus === "idle" && hasChanges && isPlaying && (
+        <aside className="compile-float" aria-live="polite">
+          Changed. {COMPILE_KEY} or stop to apply.
         </aside>
       )}
       <section

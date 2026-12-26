@@ -17,6 +17,7 @@ const GET_VELOCITY_FN: &str = "__get_midi_velocity";
 #[derive(Default)]
 pub(crate) struct MidiSystemPlugin {
     errors: Vec<String>,
+    plays_notes: bool,
 }
 
 impl MidiSystemPlugin {
@@ -24,9 +25,15 @@ impl MidiSystemPlugin {
         &self.errors
     }
 
+    /// Whether the program has a `midi_note_mono!`.
+    pub(crate) fn plays_notes(&self) -> bool {
+        self.plays_notes
+    }
+
     /// `midi_note_mono!(channel, default_pitch, default_velocity)` becomes a record of the two calls: a function
     /// of the plugin can return only one number.
     fn midi_note_mono(&mut self, args: &[(Value, TypeNodeId)]) -> Value {
+        self.plays_notes = true;
         let numbers = args.iter().map(|(value, _)| number(value)).collect::<Option<Vec<_>>>();
         let (channel, pitch, velocity) = match numbers.as_deref() {
             Some([channel, pitch, velocity]) if (0.0..16.0).contains(channel) => {

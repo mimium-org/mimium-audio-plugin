@@ -1,14 +1,17 @@
 use crate::notes::NoteBank;
 use crate::params::{scale, KnobBank, KnobRange, KNOB_COUNT};
+use crate::swap;
 use base64::Engine;
 use mimium_lang::compiler::{EvalStage, IoChannelInfo};
 use mimium_lang::interner::ToSymbol;
+use mimium_lang::mir::StateType;
 use mimium_lang::plugin::ExtFunTypeInfo;
 use mimium_lang::runtime::wasm::WasmPluginFnMap;
 use mimium_lang::runtime::wasm::WasmPluginFn;
 use mimium_lang::runtime::wasm::engine::{WasmDspRuntime, WasmEngine};
 use mimium_lang::types::{PType, Type};
 use serde::{Deserialize, Serialize};
+use state_tree::tree::StateTreeSkeleton;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -38,14 +41,20 @@ impl CompileFeedback {
     }
 }
 
+pub(crate) type StateSkeleton = StateTreeSkeleton<StateType>;
+
 #[derive(Clone)]
 pub(crate) struct PreparedProgram {
     wasm_bytes: Vec<u8>,
-    io_channels: Option<IoChannelInfo>,
+    pub(crate) io_channels: Option<IoChannelInfo>,
     ext_fns: Vec<ExtFunTypeInfo>,
     wasm_plugin_fns: Option<WasmPluginFnMap>,
     pub(crate) resolved_knob_names: [String; KNOB_COUNT],
     pub(crate) resolved_knob_ranges: [KnobRange; KNOB_COUNT],
+    pub(crate) claimed_knobs: [bool; KNOB_COUNT],
+    pub(crate) plays_notes: bool,
+    /// Which state the program keeps, to hand it over to the next one.
+    pub(crate) state_skeleton: Option<StateSkeleton>,
 }
 
 pub(crate) struct CompileTaskResult {
@@ -169,6 +178,11 @@ fn compile_program_subprocess(
         .try_into()
         .map_err(|_| "invalid worker knob range count".to_string())?;
 
+    let claimed_knobs = response
+        .claimed_knobs
+        .try_into()
+        .map_err(|_| "invalid worker knob count".to_string())?;
+
     Ok(PreparedProgram {
         wasm_bytes: base64::engine::general_purpose::STANDARD
             .decode(wasm_base64)
@@ -178,6 +192,11 @@ fn compile_program_subprocess(
         wasm_plugin_fns: Some(make_wasm_plugin_fns(knobs)),
         resolved_knob_names,
         resolved_knob_ranges,
+        claimed_knobs,
+        plays_notes: response.plays_notes,
+        state_skeleton: response
+            .state_skeleton
+            .and_then(|bytes| state_tree::codec::decode(&bytes, StateType)),
     })
 }
 
@@ -255,24 +274,44 @@ fn worker_pool_request(request: &WorkerCompileRequest) -> Result<WorkerCompileRe
         Err(error) => {
             eprintln!("[mimium] compiler worker request failed once: {error}; restarting worker");
             *guard = Some(PersistentWorkerClient::spawn()?);
-            guard
+            let retry = guard
                 .as_mut()
                 .ok_or_else(|| "compiler worker client is not available after restart".to_string())?
-                .request(request)
-                .map_err(|retry_error| {
-                    format!(
-                        "compiler worker request failed after restart: {retry_error}"
-                    )
-                })
+                .request(request);
+            retry.map_err(|error| {
+                *guard = None;
+                format!("The mimium compiler failed on this code ({error}). Check the last change.")
+            })
         }
     }
 }
 
 struct PersistentWorkerClient {
-    _child: Child,
+    child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
 }
+
+impl Drop for PersistentWorkerClient {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Without this, a write to a worker that has ended would end the host too, with the signal SIGPIPE.
+#[cfg(target_os = "macos")]
+fn ignore_broken_pipe(stdin: &ChildStdin) {
+    use std::os::fd::AsRawFd;
+    // From <sys/fcntl.h>. Older versions of the libc crate do not have it.
+    const F_SETNOSIGPIPE: libc::c_int = 73;
+    if unsafe { libc::fcntl(stdin.as_raw_fd(), F_SETNOSIGPIPE, 1) } == -1 {
+        eprintln!("[mimium] failed to protect the pipe to the compiler worker");
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn ignore_broken_pipe(_stdin: &ChildStdin) {}
 
 impl PersistentWorkerClient {
     fn spawn() -> Result<Self, String> {
@@ -289,13 +328,14 @@ impl PersistentWorkerClient {
             .stdin
             .take()
             .ok_or_else(|| "compiler worker stdin is unavailable".to_string())?;
+        ignore_broken_pipe(&stdin);
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| "compiler worker stdout is unavailable".to_string())?;
 
         Ok(Self {
-            _child: child,
+            child,
             stdin,
             stdout: BufReader::new(stdout),
         })
@@ -343,12 +383,7 @@ pub(crate) fn build_runtime(
         .load_module(&program.wasm_bytes)
         .map_err(|error| format!("failed to load mimium Wasm module: {error}"))?;
 
-    let mut runtime = WasmDspRuntime::new(
-        engine,
-        program.io_channels,
-        None,
-    );
-    runtime.set_sample_rate(sample_rate);
+    let mut runtime = swap::wrap(engine, program, sample_rate);
     runtime
         .run_main()
         .map_err(|error| format!("mimium main initialization failed: {error}"))?;
@@ -527,6 +562,9 @@ struct WorkerCompileResponse {
     ext_fns: Vec<SerializableExtFunTypeInfo>,
     resolved_knob_names: Vec<String>,
     resolved_knob_ranges: Vec<KnobRange>,
+    claimed_knobs: Vec<bool>,
+    plays_notes: bool,
+    state_skeleton: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
