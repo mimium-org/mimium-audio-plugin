@@ -64,8 +64,7 @@ fn dsp() {
   let gain = Control!("Gain", 0.3)
 
   let note = midi_note_mono!(0.0, 69.0, 0.0)
-  let velocity = note.velocity
-  let gate = if (velocity > 0.0) 1.0 else 0.0
+  let gate = if (note.velocity > 0.0) 1.0 else 0.0
   let amp = adsr(0.01, 0.2, 0.7, release, gate) * gain
 
   let out = lowpass(saw(midi_to_hz(note.pitch), 0.0), cutoff, 1.0) * amp
@@ -74,7 +73,6 @@ fn dsp() {
 ```
 
 - `midi_note_mono!(channel, pitch, velocity)` gives the note that is playing on a MIDI channel, counted from 0. The other two numbers apply until the first note. `note.pitch` and `note.velocity` go from 0 to 127, and the velocity is 0 when no key is down. It plays one note at a time: the last key pressed.
-- Give `note.velocity` a name with `let` before you compare it, as above. With mimium 4.1.4, `note.velocity > 0.0` gives a wrong result.
 - Programs for the `mimium` command work here too. `set_midi_port` does nothing, since your DAW sends the notes.
 - `use` takes functions from the [mimium library](https://mimium.org/en/docs/user_guide/library/), which comes with the plugin.
 
@@ -110,6 +108,7 @@ A negative start value goes as far down as up: `-2.0` goes from -4 to 0, and the
 ## Learn more
 
 - [Learn mimium](https://mimium.org/en/docs/): the language and its library
+- [Changes in each version](CHANGELOG.md)
 - [Report a problem](https://github.com/mimium-org/mimium-audio-plugin/issues)
 - [Build the plugin yourself](docs/development.md): for developers
 

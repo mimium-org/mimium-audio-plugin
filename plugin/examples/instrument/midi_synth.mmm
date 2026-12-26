@@ -16,13 +16,11 @@ fn smooth(target: float, seconds: float) {
 fn dsp() {
   // Channel, and the pitch and velocity before the first note.
   let note = midi_note_mono!(0.0, 69.0, 0.0)
-  // A comparison of note.velocity itself does not work in mimium 4.1.4.
-  let velocity = note.velocity
   let release = Control!("Release", 0.1)
   let gain = Control!("Gain", 0.3)
 
-  let seconds = if (velocity > 0.0) 0.005 else release
-  let amp = smooth(velocity / 127.0, seconds) * gain
+  let seconds = if (note.velocity > 0.0) 0.005 else release
+  let amp = smooth(note.velocity / 127.0, seconds) * gain
   let out = sin(phasor(midi_to_hz(note.pitch)) * twopi) * amp
   (out, out)
 }

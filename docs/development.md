@@ -84,7 +84,7 @@ The installer build workflow is defined in [package-installers.yml](../.github/w
 
 ### Making a release
 
-1. Set the new version in `Cargo.toml` and merge it into `main`
+1. Set the new version in `Cargo.toml`, replace `Unreleased` with the date in [CHANGELOG.md](../CHANGELOG.md), and merge both into `main`
 2. Tag that commit on `main` with `v` and the version, and push the tag: `git tag v1.0.1 && git push origin v1.0.1`
 3. The workflow builds and notarizes the installers, and puts them into a draft release. Look through it and publish it on GitHub
 
