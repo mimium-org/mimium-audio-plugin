@@ -1,3 +1,4 @@
+mod errors;
 mod midi;
 
 use crate::midi::{float, number, MidiSystemPlugin};
@@ -11,7 +12,6 @@ use mimium_lang::numeric;
 use mimium_lang::plugin::{SysPluginSignature, SystemPlugin, SystemPluginFnType, SystemPluginMacroType};
 use mimium_lang::string_t;
 use mimium_lang::types::{Type, TypeSchemeId};
-use mimium_lang::utils::error::ReportableError;
 use mimium_lang::{Config, ExecContext};
 use mimium_plugin_macros::mimium_plugin_fn;
 use serde::{Deserialize, Serialize};
@@ -243,14 +243,6 @@ fn normalize_name(index: usize, name: &str) -> String {
     }
 }
 
-fn format_compile_errors(errors: Vec<Box<dyn ReportableError>>) -> String {
-    errors
-        .into_iter()
-        .map(|error| error.to_string())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 fn validate_channels(io: Option<IoChannelInfo>) -> Result<(), String> {
     let Some(info) = io else {
         return Err("mimium source must define dsp() with stereo output".to_string());
@@ -348,7 +340,7 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
         .ok_or_else(|| "mimium compiler initialization failed".to_string())?;
     let wasm_output = compiler
         .emit_wasm(&req.source)
-        .map_err(format_compile_errors)?;
+        .map_err(|errors| errors::describe(&req.source, &errors))?;
 
     validate_channels(wasm_output.io_channels)?;
 
