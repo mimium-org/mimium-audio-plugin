@@ -32,6 +32,12 @@ In debug builds, the GUI points to `http://localhost:5173`.
 
 The plugin embeds the mimium standard library and writes it to `~/.mimium/lib` when that folder is missing or empty. `plugin/build.rs` fetches it with `git` from the `mimium-rs` tag of the `mimium-lang` version in `Cargo.lock`, so the first build needs a network connection. To build offline, or with a library of your own, set `MIMIUM_LIB_DIR` to a local copy of the `lib` folder of `mimium-rs`.
 
+### Sessions for AI agents
+
+`plugin/src/live_session.rs` shares the program of an instance in `~/.mimium/sessions/<plugin>-<id>`. The main thread compares `main.mmm` with the editor every 100 ms and writes `status.json`. A thread only asks the host for these callbacks, since hosts such as the Audio Unit wrapper have no timers.
+
+The guides for agents are in the folder above. `plugin/ai/AGENTS.md` is about the plugin. `coding-mimium.md` is about the language, and `plugin/build.rs` takes it from the same `mimium-rs` tag as the library, so correct the language part there. With `MIMIUM_LIB_DIR`, it comes from `.github/skills` next to that folder. After an update of mimium, check that the examples in `plugin/ai/AGENTS.md` still compile, and whether its notes on mimium 4.1.5 still apply.
+
 ## Packaging
 
 Build `.clap`:

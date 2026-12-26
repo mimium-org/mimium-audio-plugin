@@ -80,7 +80,7 @@ fn default_library_path() -> PathBuf {
         .join("lib")
 }
 
-fn settings_root_dir() -> Option<PathBuf> {
+pub(crate) fn settings_root_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         let home = env::var_os("HOME")

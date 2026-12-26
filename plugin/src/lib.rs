@@ -1,8 +1,11 @@
 use crate::entry::PluginKind;
-use crate::gui::{queue_compile_result, queue_knob_state, queue_transport, MimiumPluginGui};
+use crate::gui::{
+    queue_compile_result, queue_external_source, queue_knob_state, queue_session_report, queue_transport, MimiumPluginGui,
+};
+use crate::live_session::{CompileState, KnobStatus, LiveSession, PluginStatus, SessionCommand, SessionReport, Ticker};
 use crate::mimium::{compile_program, CompileFeedback};
 use crate::notes::NoteBank;
-use crate::params::KnobBank;
+use crate::params::{scale, KnobBank};
 use crate::processor::MimiumPluginAudioProcessor;
 use crate::settings::{ensure_default_library, load_global_settings};
 use crate::swap::Programs;
@@ -25,6 +28,7 @@ use std::sync::{Arc, Mutex};
 mod entry;
 mod examples;
 mod gui;
+mod live_session;
 mod mimium;
 mod notes;
 mod params;
@@ -96,11 +100,14 @@ impl MimiumPlugin {
             }
         };
 
+        let source_of_feedback = source.clone();
         MimiumPluginShared {
             kind,
             compiled_source: Arc::new(Mutex::new(source.clone())),
             current_source: Arc::new(Mutex::new(source)),
+            finished_compile: Arc::new(Mutex::new((source_of_feedback, compile_feedback.clone()))),
             compile_feedback: Arc::new(Mutex::new(compile_feedback)),
+            session_commands: Arc::new(Mutex::new(Vec::new())),
             knobs,
             notes,
             program: Arc::new(Mutex::new(program)),
@@ -131,6 +138,10 @@ impl MimiumPlugin {
             gui_scale: 1.0,
             was_playing: false,
             programs: None,
+            session: None,
+            ticker: None,
+            session_error: None,
+            session_report: SessionReport::default(),
         }
     }
 }
@@ -142,6 +153,9 @@ pub struct MimiumPluginShared {
     /// The last source that went to the compiler, also if it had errors.
     pub(crate) compiled_source: Arc<Mutex<String>>,
     pub(crate) compile_feedback: Arc<Mutex<CompileFeedback>>,
+    /// The last source that came back from the compiler, with the result.
+    finished_compile: Arc<Mutex<(String, CompileFeedback)>>,
+    pub(crate) session_commands: Arc<Mutex<Vec<SessionCommand>>>,
     pub(crate) knobs: Arc<KnobBank>,
     pub(crate) notes: Arc<NoteBank>,
     /// The last one that compiled.
@@ -185,11 +199,59 @@ impl MimiumPluginShared {
         };
         if let Err(error) = queued {
             let feedback = CompileFeedback::error(error);
-            if let Ok(mut current) = self.compile_feedback.lock() {
-                *current = feedback.clone();
-            }
+            self.finish_compile(&source, &feedback);
             queue_compile_result(&self.pending_ui_messages, &source, &feedback);
             self.pending_host_callback.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn finish_compile(&self, source: &str, feedback: &CompileFeedback) {
+        if let Ok(mut current) = self.compile_feedback.lock() {
+            *current = feedback.clone();
+        }
+        if let Ok(mut finished) = self.finished_compile.lock() {
+            *finished = (source.to_string(), feedback.clone());
+        }
+    }
+
+    pub(crate) fn source(&self) -> String {
+        self.current_source.lock().map(|source| source.clone()).unwrap_or_default()
+    }
+
+    fn status(&self, source: &str) -> PluginStatus {
+        let (state, message) = match (self.finished_compile.lock(), self.compiled_source.lock()) {
+            (Ok(finished), _) if finished.0 == source && finished.1.ok => (CompileState::Ok, None),
+            (Ok(finished), _) if finished.0 == source => (CompileState::Error, Some(finished.1.message.clone())),
+            (_, Ok(compiled)) if *compiled == source => (CompileState::Compiling, None),
+            _ => (CompileState::Waiting, None),
+        };
+        let claimed = self
+            .program
+            .lock()
+            .ok()
+            .and_then(|program| program.as_ref().map(|program| program.claimed_knobs))
+            .unwrap_or_default();
+        let knobs = claimed
+            .iter()
+            .enumerate()
+            .filter(|(_, claimed)| **claimed)
+            .map(|(index, _)| {
+                let range = self.knobs.range(index);
+                KnobStatus {
+                    number: index + 1,
+                    name: self.knobs.name(index),
+                    value: scale(self.knobs.value(index), range.min, range.max),
+                    min: range.min,
+                    max: range.max,
+                }
+            })
+            .collect();
+        PluginStatus {
+            kind: self.kind,
+            playing: self.playing.load(Ordering::SeqCst),
+            state,
+            message,
+            knobs,
         }
     }
 
@@ -217,6 +279,13 @@ pub struct MimiumPluginMainThread<'a> {
     was_playing: bool,
     /// While the plugin is active.
     pub(crate) programs: Option<Programs>,
+    session: Option<LiveSession>,
+    /// While something needs callbacks that the host may not give by itself.
+    ticker: Option<Ticker>,
+    /// Why there is no session.
+    session_error: Option<String>,
+    /// The last one that the editor got.
+    session_report: SessionReport,
 }
 
 impl MimiumPluginMainThread<'_> {
@@ -228,6 +297,99 @@ impl MimiumPluginMainThread<'_> {
         if let Ok(mut current) = self.shared.program.lock() {
             *current = Some(program);
         }
+    }
+
+    fn follow_session(&mut self) {
+        let commands = self
+            .shared
+            .session_commands
+            .lock()
+            .map(|mut commands| std::mem::take(&mut *commands))
+            .unwrap_or_default();
+        let mut report_again = false;
+        for command in commands {
+            match (command, &mut self.session) {
+                (SessionCommand::Report, _) => report_again = true,
+                (SessionCommand::Start, None) => {
+                    report_again = true;
+                    self.session_error = self.start_session().err();
+                }
+                (SessionCommand::Start, Some(_)) => report_again = true,
+                (SessionCommand::Stop, _) => {
+                    self.session = None;
+                    let _ = self.update_ticker();
+                    self.session_error = None;
+                }
+                (SessionCommand::ChangeTaken, Some(session)) => session.change_taken(),
+                (SessionCommand::ChangeRefused, Some(session)) => session.change_refused(),
+                (SessionCommand::ResolveWithEditor, Some(session)) => session.resolve_with_editor(&self.shared.source()),
+                (SessionCommand::ResolveWithFile, Some(session)) => {
+                    if let Some(source) = session.resolve_with_file() {
+                        self.apply_external_source(source, true);
+                    }
+                }
+                (_, None) => {}
+            }
+        }
+
+        if self.session.as_mut().is_some_and(LiveSession::is_due) {
+            let editor = self.shared.source();
+            if let Some(source) = self.session.as_mut().and_then(|session| session.poll(&editor)) {
+                self.apply_external_source(source, false);
+            }
+            let source = self.shared.source();
+            let status = self.shared.status(&source);
+            if let Some(session) = &mut self.session {
+                session.update_status(&source, &status);
+            }
+        }
+
+        let report = match &self.session {
+            Some(session) => session.report(),
+            None => SessionReport { error: self.session_error.clone(), ..SessionReport::default() },
+        };
+        if self.gui.is_some() && (report_again || report != self.session_report) {
+            queue_session_report(&self.shared.pending_ui_messages, &report);
+            self.session_report = report;
+        }
+    }
+
+    fn start_session(&mut self) -> Result<(), String> {
+        let session = LiveSession::start(self.shared.kind, &self.shared.source())?;
+        self.session = Some(session);
+        self.update_ticker().map_err(|error| {
+            self.session = None;
+            format!("Could not follow the shared program: {error}")
+        })
+    }
+
+    /// The session needs callbacks also without a window, and the window needs them where the host has no timers.
+    pub(crate) fn update_ticker(&mut self) -> std::io::Result<()> {
+        let is_needed = self.session.is_some() || (self.gui.is_some() && self.ui_timer_id.is_none());
+        if !is_needed {
+            self.ticker = None;
+        } else if self.ticker.is_none() {
+            // SAFETY: the ticker is a field of the main thread, which goes before the host.
+            self.ticker = Some(unsafe { Ticker::start(self.host.shared()) }?);
+        }
+        Ok(())
+    }
+
+    /// Someone saved the file on purpose, so this compiles also while the host plays.
+    fn apply_external_source(&mut self, source: String, chosen: bool) {
+        let Ok(mut current) = self.shared.current_source.lock() else {
+            return;
+        };
+        let base = std::mem::replace(&mut *current, source.clone());
+        drop(current);
+        if self.gui.is_some() {
+            queue_external_source(&self.shared.pending_ui_messages, &source, &base, chosen);
+            if let Some(session) = self.session.as_mut().filter(|_| !chosen) {
+                session.wait_for_editor();
+            }
+        }
+        self.shared.state_dirty.store(true, Ordering::SeqCst);
+        self.shared.compile_current_source();
     }
 }
 
@@ -255,14 +417,13 @@ impl<'a> PluginMainThread<'a, MimiumPluginShared> for MimiumPluginMainThread<'a>
                     self.run_program(program);
                 }
 
-                if let Ok(mut feedback) = self.shared.compile_feedback.lock() {
-                    *feedback = result.feedback.clone();
-                }
-
+                self.shared.finish_compile(&result.source, &result.feedback);
                 queue_compile_result(&self.shared.pending_ui_messages, &result.source, &result.feedback);
                 queue_knob_state(&self.shared.pending_ui_messages, &self.shared.knobs);
             }
         }
+
+        self.follow_session();
 
         if self.shared.state_dirty.swap(false, Ordering::SeqCst) {
             if let Some(mut state) = self.host_state {
@@ -404,9 +565,7 @@ impl PluginStateImpl for MimiumPluginMainThread<'_> {
             )),
         };
 
-        if let Ok(mut state) = self.shared.compile_feedback.lock() {
-            *state = feedback.clone();
-        }
+        self.shared.finish_compile(&source, &feedback);
 
         if let Some(gui) = &self.gui {
             gui.send_editor_state(&source, &feedback);
