@@ -4,12 +4,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' plugin/Cargo.toml | head -n 1)
+version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
 release=false
 
 if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
   if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-    echo "::error file=plugin/Cargo.toml::The tag is $GITHUB_REF_NAME, but the version of the plugin is $version"
+    echo "::error file=Cargo.toml::The tag is $GITHUB_REF_NAME, but the version of the plugin is $version"
     exit 1
   fi
   if git merge-base --is-ancestor HEAD origin/main; then

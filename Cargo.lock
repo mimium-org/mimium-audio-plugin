@@ -1956,7 +1956,7 @@ dependencies = [
 
 [[package]]
 name = "mimium-audio-plugin"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -1976,7 +1976,7 @@ dependencies = [
 
 [[package]]
 name = "mimium-compiler-worker"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "mimium-lang",
@@ -4348,7 +4348,7 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "1.0.1"
 dependencies = [
  "dotenvy",
 ]
