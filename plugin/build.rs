@@ -1,7 +1,8 @@
 //! Fetches the mimium standard library, which the plugin embeds (src/stdlib.rs).
 //!
 //! The crates.io package of mimium-lang does not contain it, so it comes from the mimium-rs tag of the
-//! mimium-lang version in Cargo.lock. Set MIMIUM_LIB_DIR to a local `lib` folder to build offline.
+//! mimium-lang version in Cargo.lock. The guide to the language for AI agents (src/live_session.rs) comes from there
+//! too. Set MIMIUM_LIB_DIR to a local `lib` folder to build offline.
 
 use std::env;
 use std::fs;
@@ -9,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const REPOSITORY: &str = "https://github.com/mimium-org/mimium-rs.git";
+const REPOSITORY_PAGE: &str = "https://github.com/mimium-org/mimium-rs";
+const GUIDE: &str = ".github/skills/coding-mimium.md";
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -16,11 +19,15 @@ fn main() {
 
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is not set"));
     let destination = out_dir.join("mimium-lib");
+    let guide = out_dir.join("coding-mimium.md");
 
     if let Some(local) = env::var_os("MIMIUM_LIB_DIR").filter(|value| !value.is_empty()) {
         let local = PathBuf::from(local);
         println!("cargo:rerun-if-changed={}", local.display());
         replace_library(&local, &destination);
+        let local_guide = local.join("..").join(GUIDE);
+        println!("cargo:rerun-if-changed={}", local_guide.display());
+        write_guide(&local_guide, &guide);
         return;
     }
 
@@ -31,6 +38,7 @@ fn main() {
     // Cargo.lock changes for other reasons too: fetch only when the tag is another one.
     let stamp = out_dir.join("mimium-lib.tag");
     if destination.join("core.mmm").is_file()
+        && guide.is_file()
         && fs::read_to_string(&stamp).is_ok_and(|fetched| fetched == tag)
     {
         return;
@@ -58,8 +66,22 @@ fn main() {
     );
 
     replace_library(&checkout.join("lib"), &destination);
+    write_guide(&checkout.join(GUIDE), &guide);
     remove_dir(&checkout);
     fs::write(&stamp, tag).expect("failed to write the tag of the fetched library");
+}
+
+/// Copies the guide without the header, which is for the tool that has it as a skill.
+fn write_guide(source: &Path, destination: &Path) {
+    let text = fs::read_to_string(source).map(|text| text.replace("\r\n", "\n")).unwrap_or_else(|error| {
+        println!("cargo:warning=no guide to mimium for AI agents ({}: {error})", source.display());
+        format!("The guide to the mimium language is at {REPOSITORY_PAGE}/blob/main/{GUIDE}\n")
+    });
+    let body = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split_once("\n---\n"))
+        .map_or(text.as_str(), |(_, body)| body.trim_start());
+    fs::write(destination, body).expect("failed to write the guide to mimium");
 }
 
 fn locked_version(lock_file: &Path, package: &str) -> String {

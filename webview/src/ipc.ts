@@ -47,7 +47,23 @@ export type PluginCommand =
   | {
       type: "load_example";
       filename: string;
+    }
+  | {
+      type: "start_ai_session" | "stop_ai_session" | "external_source_taken" | "external_source_refused";
+    }
+  | {
+      type: "resolve_conflict";
+      use_file: boolean;
     };
+
+export type AiSession = {
+  active: boolean;
+  program_path: string;
+  prompt: string;
+  // The file and the editor changed at the same time.
+  conflict: boolean;
+  error: string | null;
+};
 
 export type PluginMessage =
   | {
@@ -108,6 +124,18 @@ export type PluginMessage =
         mimium_compiler_version: string;
         repository_url: string;
       };
+    }
+  | {
+      type: "external_source";
+      source: string;
+      // The text that this one replaces.
+      base: string;
+      // The user asked for this one, so that it also replaces another text.
+      chosen: boolean;
+    }
+  | {
+      type: "ai_session";
+      session: AiSession;
     };
 
 type PluginMessageCallback = (message: PluginMessage) => void;
@@ -173,6 +201,22 @@ export function requestExamples(): void {
 
 export function loadExample(filename: string): void {
   sendToPlugin({ type: "load_example", filename });
+}
+
+export function startAiSession(): void {
+  sendToPlugin({ type: "start_ai_session" });
+}
+
+export function stopAiSession(): void {
+  sendToPlugin({ type: "stop_ai_session" });
+}
+
+export function answerExternalSource(taken: boolean): void {
+  sendToPlugin({ type: taken ? "external_source_taken" : "external_source_refused" });
+}
+
+export function resolveConflict(useFile: boolean): void {
+  sendToPlugin({ type: "resolve_conflict", use_file: useFile });
 }
 
 export function onPluginMessage(callback: PluginMessageCallback): () => void {

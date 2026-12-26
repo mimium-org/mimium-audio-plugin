@@ -190,6 +190,9 @@ impl EmbeddedWebviewGui {
                 PluginError::Message("Failed to create webview")
             })?;
 
+        #[cfg(target_os = "macos")]
+        keep_at_top(&webview);
+
         let webview = Rc::new(webview);
         let _ = own_webview.set(Rc::downgrade(&webview));
         Ok(Self { webview })
@@ -201,6 +204,20 @@ impl EmbeddedWebviewGui {
 
     pub fn send_message(&self, json: &str) {
         send_message(&self.webview, json);
+    }
+}
+
+/// wry lets the space below the webview grow with the parent, but in a parent whose y axis points down that is the space
+/// above. The editor would move down when the host makes the parent larger after it opened the window.
+#[cfg(target_os = "macos")]
+fn keep_at_top(webview: &WebView) {
+    use objc2_app_kit::NSAutoresizingMaskOptions;
+    use wry::WebViewExtMacOS;
+
+    let view = webview.webview();
+    // SAFETY: hosts open the window on the main thread, and the parent has the view.
+    if unsafe { view.superview() }.is_some_and(|parent| parent.isFlipped()) {
+        view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMaxYMargin);
     }
 }
 

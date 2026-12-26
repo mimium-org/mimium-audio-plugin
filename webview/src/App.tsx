@@ -5,6 +5,8 @@ import logoSvg from "../assets/mimium_logo_slant.svg?raw";
 import { LANGUAGE_ID, registerMimiumLanguage } from "./editor/language";
 import { registerThemes } from "./editor/themes";
 import {
+  type AiSession,
+  answerExternalSource,
   compileSource,
   loadExample,
   onPluginMessage,
@@ -12,9 +14,12 @@ import {
   requestExamples,
   requestGlobalSettings,
   requestState,
+  resolveConflict,
   saveGlobalSettings,
   setKnob,
   setSource,
+  startAiSession,
+  stopAiSession,
   writeClipboardText,
 } from "./ipc";
 
@@ -74,6 +79,19 @@ function App() {
   const [compiledSource, setCompiledSource] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const lastSentSourceRef = useRef<string | null>(null);
+  // Typed, but not yet in the plugin.
+  const hasUnsentEditsRef = useRef(false);
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const [aiSession, setAiSession] = useState<AiSession | null>(null);
+  const [isAiPanelOpen, setIsAiPanelOpen] = useState(false);
+  const [isPromptCopied, setIsPromptCopied] = useState(false);
+  const copyPromptOnStartRef = useRef(false);
+
+  const sendSource = (value: string) => {
+    lastSentSourceRef.current = value;
+    hasUnsentEditsRef.current = false;
+    setSource(value);
+  };
 
   useEffect(() => {
     if (compileStatus !== "ok") {
@@ -109,6 +127,8 @@ function App() {
       mouseStyle: "text",
       contextmenu: false,
     });
+
+    editorRef.current = editor;
 
     let dragAnchor: monaco.Position | null = null;
 
@@ -163,18 +183,33 @@ function App() {
     window.addEventListener("mousemove", handleWindowMouseMove, true);
     window.addEventListener("mouseup", handleWindowMouseUp, true);
 
+    let isReplacingText = false;
     const disposable = editor.onDidChangeModelContent(() => {
+      if (!isReplacingText) {
+        hasUnsentEditsRef.current = true;
+      }
       setSourceText(editor.getValue());
     });
 
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      const value = editor.getValue();
-      lastSentSourceRef.current = value;
-      setSource(value);
+      sendSource(editor.getValue());
       setCompileError(null);
       setCompileStatus("pending");
       compileSource(false);
     });
+
+    // For text that the plugin already has.
+    const replaceText = (text: string, replace: () => void) => {
+      lastSentSourceRef.current = text;
+      const before = editor.getValue();
+      if (text !== before) {
+        isReplacingText = true;
+        replace();
+        isReplacingText = false;
+        skipNextSyncCompileRef.current = editor.getValue() !== before;
+      }
+      hasUnsentEditsRef.current = false;
+    };
 
     let pendingPasteRequestId: string | null = null;
 
@@ -293,6 +328,38 @@ function App() {
         return;
       }
 
+      if (message.type === "ai_session") {
+        setAiSession(message.session);
+        if (copyPromptOnStartRef.current) {
+          copyPromptOnStartRef.current = false;
+          if (message.session.active) {
+            writeClipboardText(message.session.prompt);
+            setIsPromptCopied(true);
+          }
+        }
+        return;
+      }
+
+      if (message.type === "external_source") {
+        const hasOtherText = hasUnsentEditsRef.current || lastSentSourceRef.current !== message.base;
+        if (hasOtherText && !message.chosen) {
+          sendSource(editor.getValue());
+          answerExternalSource(false);
+          return;
+        }
+        replaceText(message.source, () => {
+          const model = editor.getModel();
+          if (model) {
+            // The user can undo the change.
+            editor.pushUndoStop();
+            editor.executeEdits("external", [{ range: model.getFullModelRange(), text: message.source }]);
+            editor.pushUndoStop();
+          }
+        });
+        answerExternalSource(true);
+        return;
+      }
+
       if (message.type !== "editor_state") {
         return;
       }
@@ -300,16 +367,13 @@ function App() {
       hasInitialStateRef.current = true;
       setCompileError(message.ok ? null : message.message);
       setCompiledSource(message.source);
-      lastSentSourceRef.current = message.source;
-
-      if (message.source !== editor.getValue()) {
-        skipNextSyncCompileRef.current = true;
+      replaceText(message.source, () => {
         const selection = editor.getSelection();
         editor.setValue(message.source);
         if (selection) {
           editor.setSelection(selection);
         }
-      }
+      });
     });
 
     return () => {
@@ -319,6 +383,7 @@ function App() {
       mouseUpDisposable.dispose();
       unsubscribe();
       disposable.dispose();
+      editorRef.current = null;
       editor.dispose();
     };
   }, [editorContainerId]);
@@ -337,8 +402,7 @@ function App() {
       if (lastSentSourceRef.current === source) {
         return;
       }
-      lastSentSourceRef.current = source;
-      setSource(source);
+      sendSource(source);
     }, SAVE_DELAY_MS);
     const compileTimer = window.setTimeout(() => compileSource(true), COMPILE_DELAY_MS);
 
@@ -374,6 +438,34 @@ function App() {
     setIsExamplesOpen(false);
   };
 
+  const handleOpenAiPanel = () => {
+    setIsPromptCopied(false);
+    setIsAiPanelOpen((open) => !open);
+  };
+
+  const handleCopyPrompt = () => {
+    if (aiSession?.active) {
+      writeClipboardText(aiSession.prompt);
+      setIsPromptCopied(true);
+      return;
+    }
+    copyPromptOnStartRef.current = true;
+    startAiSession();
+  };
+
+  const handleStopAiSession = () => {
+    setIsPromptCopied(false);
+    stopAiSession();
+  };
+
+  const handleKeepEditor = () => {
+    const editor = editorRef.current;
+    if (editor) {
+      sendSource(editor.getValue());
+    }
+    resolveConflict(false);
+  };
+
   const hasChanges = compiledSource !== null && source !== compiledSource;
 
   return (
@@ -389,6 +481,18 @@ function App() {
           ☰
         </button>
         <img className="logo-image" src={LOGO_URL} alt="mimium" />
+        <button
+          className={`chrome-icon-button ai ${aiSession?.active ? "ai-active" : ""}`}
+          onClick={handleOpenAiPanel}
+          title="Edit with AI"
+          aria-label="Edit with AI"
+          aria-expanded={isAiPanelOpen}
+        >
+          <svg viewBox="0 0 20 20" aria-hidden="true">
+            <path d="M8 3.5c.7 4 2.5 5.8 6.5 6.5c-4 .7-5.8 2.5-6.5 6.5c-.7-4-2.5-5.8-6.5-6.5c4-.7 5.8-2.5 6.5-6.5z" />
+            <path d="M15.5 1.5c.3 1.7 1.1 2.5 2.8 2.8c-1.7.3-2.5 1.1-2.8 2.8c-.3-1.7-1.1-2.5-2.8-2.8c1.7-.3 2.5-1.1 2.8-2.8z" />
+          </svg>
+        </button>
         <button
           className="chrome-icon-button right"
           onClick={() => setIsSettingsOpen(true)}
@@ -412,6 +516,51 @@ function App() {
               </button>
             ))}
           </div>
+        </aside>
+      )}
+      {isAiPanelOpen && (
+        <aside className="ai-panel" role="complementary" aria-label="Edit with AI">
+          <div className="panel-title">Edit with AI</div>
+          <div className="ai-panel-body">
+            <p>
+              Paste the prompt into an AI agent that can edit files on this computer, and add what you want.
+              Its changes sound at once, also while your DAW plays.
+            </p>
+            {aiSession?.active && <code className="ai-path">{aiSession.program_path}</code>}
+            <div className="settings-buttons">
+              <button className="settings-button" onClick={handleCopyPrompt}>
+                {aiSession?.active ? "Copy prompt" : "Share program and copy prompt"}
+              </button>
+              {aiSession?.active && (
+                <button className="settings-button" onClick={handleStopAiSession}>
+                  Stop sharing
+                </button>
+              )}
+            </div>
+            {isPromptCopied && (
+              <div className="settings-note" aria-live="polite">
+                Copied.
+              </div>
+            )}
+          </div>
+        </aside>
+      )}
+      {aiSession?.conflict && (
+        <aside className="conflict-float" role="alert">
+          <div>The shared file changed while you were typing. Which version do you want?</div>
+          <div className="settings-buttons">
+            <button className="settings-button" onClick={handleKeepEditor}>
+              Keep mine
+            </button>
+            <button className="settings-button" onClick={() => resolveConflict(true)}>
+              Use the file
+            </button>
+          </div>
+        </aside>
+      )}
+      {aiSession?.error && (
+        <aside className="conflict-float" role="alert">
+          {aiSession.error}
         </aside>
       )}
       <main className={`editor-shell ${isDrawerOpen ? "editor-shell-with-drawer" : ""}`}>

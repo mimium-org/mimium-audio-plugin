@@ -1,5 +1,6 @@
 use crate::entry::PluginKind;
 use crate::examples;
+use crate::live_session::{SessionCommand, SessionReport};
 use crate::mimium::CompileFeedback;
 use crate::params::{KnobBank, KNOB_COUNT};
 use crate::settings::{plugin_about_info, save_global_settings, AboutInfo, GlobalSettings};
@@ -60,6 +61,17 @@ enum PluginMessage {
     AboutInfo {
         about: AboutInfo,
     },
+    /// The program changed in the file of the session.
+    ExternalSource {
+        source: String,
+        /// The text before. The editor refuses the change if it has another one by now.
+        base: String,
+        /// The user asked for this one, so the editor takes it in any case.
+        chosen: bool,
+    },
+    AiSession {
+        session: SessionReport,
+    },
 }
 
 #[derive(Serialize)]
@@ -102,6 +114,16 @@ impl MimiumPluginGui {
         let knobs = Arc::clone(&shared.knobs);
         let global_settings = Arc::clone(&shared.global_settings);
         let kind = shared.kind;
+        let request_session = {
+            let commands = Arc::clone(&shared.session_commands);
+            let pending_host_callback = Arc::clone(&shared.pending_host_callback);
+            move |command| {
+                if let Ok(mut commands) = commands.lock() {
+                    commands.push(command);
+                }
+                request_host_callback(&pending_host_callback);
+            }
+        };
 
         let webview = EmbeddedWebviewGui::new(parent, &GUI_CONFIG, size, Arc::clone(&shared.pending_ui_messages), move |msg| {
             match msg.get("type").and_then(|value| value.as_str()) {
@@ -164,7 +186,20 @@ impl MimiumPluginGui {
                     queue_global_settings(&pending_ui_messages, &global_settings);
                     queue_example_list(&pending_ui_messages, kind);
                     queue_about_info(&pending_ui_messages);
-                    request_host_callback(&pending_host_callback);
+                    request_session(SessionCommand::Report);
+                }
+                Some("start_ai_session") => request_session(SessionCommand::Start),
+                Some("stop_ai_session") => request_session(SessionCommand::Stop),
+                Some("external_source_taken") => request_session(SessionCommand::ChangeTaken),
+                // The text of the editor comes before, with "set_source".
+                Some("external_source_refused") => request_session(SessionCommand::ChangeRefused),
+                Some("resolve_conflict") => {
+                    let use_file = msg.get("use_file").and_then(|value| value.as_bool()).unwrap_or(false);
+                    request_session(if use_file {
+                        SessionCommand::ResolveWithFile
+                    } else {
+                        SessionCommand::ResolveWithEditor
+                    });
                 }
                 Some("set_knob") => {
                     let index = msg
@@ -405,6 +440,22 @@ pub(crate) fn queue_compile_result(
     }
 }
 
+pub(crate) fn queue_external_source(queue: &std::sync::Mutex<Vec<String>>, source: &str, base: &str, chosen: bool) {
+    if let Ok(json) = serde_json::to_string(&PluginMessage::ExternalSource {
+        source: source.to_string(),
+        base: base.to_string(),
+        chosen,
+    }) {
+        push_ui_message(queue, json);
+    }
+}
+
+pub(crate) fn queue_session_report(queue: &std::sync::Mutex<Vec<String>>, report: &SessionReport) {
+    if let Ok(json) = serde_json::to_string(&PluginMessage::AiSession { session: report.clone() }) {
+        push_ui_message(queue, json);
+    }
+}
+
 pub(crate) fn queue_transport(queue: &std::sync::Mutex<Vec<String>>, playing: bool) {
     if let Ok(json) = serde_json::to_string(&PluginMessage::Transport { playing }) {
         push_ui_message(queue, json);
@@ -527,6 +578,7 @@ impl<'a> PluginGuiImpl for MimiumPluginMainThread<'a> {
             }
         }
         self.gui = None;
+        let _ = self.update_ticker();
     }
 
     /// Hosts give a scale where sizes are physical pixels, as on Windows. Some give it after they opened the window.
@@ -559,6 +611,10 @@ impl<'a> PluginGuiImpl for MimiumPluginMainThread<'a> {
     }
 
     fn set_parent(&mut self, window: Window) -> Result<(), PluginError> {
+        // Messages from while the window was closed. The new one gets the state as it is now.
+        if let Ok(mut messages) = self.shared.pending_ui_messages.lock() {
+            messages.clear();
+        }
         self.gui = Some(MimiumPluginGui::new(window, scaled_size(self.gui_scale), self.shared)?);
 
         if self.ui_timer_id.is_none() {
@@ -572,6 +628,10 @@ impl<'a> PluginGuiImpl for MimiumPluginMainThread<'a> {
                     }
                 }
             }
+        }
+
+        if let Err(error) = self.update_ticker() {
+            eprintln!("[mimium] failed to keep the window up to date: {error}");
         }
 
         if let Some(gui) = &self.gui {

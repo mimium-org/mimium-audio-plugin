@@ -33,6 +33,7 @@ Intel Macs are not supported.
 | Button | |
 |---|---|
 | **☰** | Examples |
+| **✦** | Edit with AI |
 | **⚙** | Settings, with the folder of the mimium library, and the version |
 | **▼** | Hide or show the knobs |
 
@@ -104,6 +105,17 @@ The `echo` example goes further:
 | 1 or more | 0 to twice the start value | `Control!("Cutoff", 2000.0)` goes from 0 to 4000 |
 
 A negative start value goes as far down as up: `-2.0` goes from -4 to 0, and the distance is at least 1. Write the start value as a number, not as a calculation.
+
+## Edit with AI
+
+An AI agent that can edit files on your computer, such as Claude Code, can change the program while it runs. You hear each change at once, also while your DAW plays.
+
+1. Click **✦**, then **Share program and copy prompt**
+2. Paste the prompt into the agent and add what you want, such as "make it sound darker"
+
+The prompt leads the agent to a guide to mimium and to your program, which is now also a file: `main.mmm` in a folder in `~/.mimium/sessions`. The file and the editor follow each other, so you can use another editor too. The agent finds compile errors in `status.json` next to it. Press **⌘Z** (**Ctrl+Z** on Windows) in the plugin window to undo a change.
+
+If you and the agent change the program at the same time, the plugin asks which version to keep. Sharing ends with **Stop sharing**, or when the plugin closes. The folder then goes away, while the program stays in your DAW project.
 
 ## Learn more
 
