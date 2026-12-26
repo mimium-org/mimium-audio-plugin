@@ -16,21 +16,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 
-pub(crate) const DEFAULT_SOURCE: &str = r#"let twopi = 6.283185307179586
-
-fn phasor(freq: float) {
-  (self + freq / samplerate) % 1.0
-}
-
-fn dsp() {
-    let left_freq = Control!("Left Freq", 220.0)
-    let right_freq = Control!("Right Freq", 330.0)
-    let gain = Control!("Gain", 0.18)
-    let left = sin(phasor(left_freq) * twopi) * gain
-    let right = sin(phasor(right_freq) * twopi) * gain
-  (left, right)
-}"#;
-
 #[derive(Clone)]
 pub(crate) struct CompileFeedback {
     pub(crate) ok: bool,
@@ -53,6 +38,7 @@ impl CompileFeedback {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct PreparedProgram {
     wasm_bytes: Vec<u8>,
     io_channels: Option<IoChannelInfo>,
@@ -343,14 +329,15 @@ impl PersistentWorkerClient {
 }
 
 pub(crate) fn build_runtime(
-    mut program: PreparedProgram,
+    program: &PreparedProgram,
     notes: &Arc<NoteBank>,
     sample_rate: f64,
 ) -> Result<WasmDspRuntime, String> {
-    if let Some(functions) = program.wasm_plugin_fns.as_mut() {
+    let mut plugin_fns = program.wasm_plugin_fns.clone();
+    if let Some(functions) = plugin_fns.as_mut() {
         notes.register_functions(functions);
     }
-    let mut engine = WasmEngine::new(&program.ext_fns, program.wasm_plugin_fns.take())
+    let mut engine = WasmEngine::new(&program.ext_fns, plugin_fns)
         .map_err(|error| format!("failed to create mimium Wasm engine: {error}"))?;
     engine
         .load_module(&program.wasm_bytes)

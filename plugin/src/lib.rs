@@ -1,3 +1,4 @@
+use crate::entry::PluginKind;
 use crate::gui::{queue_editor_state, queue_knob_state, MimiumPluginGui};
 use crate::mimium::{compile_program, CompileFeedback};
 use crate::notes::NoteBank;
@@ -20,6 +21,7 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod entry;
 mod examples;
 mod gui;
 mod mimium;
@@ -41,32 +43,28 @@ impl Plugin for MimiumPlugin {
 
     fn declare_extensions(
         builder: &mut PluginExtensions<Self>,
-        _shared: Option<&Self::Shared<'_>>,
+        shared: Option<&Self::Shared<'_>>,
     ) {
         builder
             .register::<PluginAudioPorts>()
             .register::<PluginGui>()
-            .register::<PluginNotePorts>()
             .register::<PluginParams>()
             .register::<PluginState>()
             .register::<PluginTimer>();
+        // Unknown before the initialization. An effect has no ports in any case.
+        if shared.is_none_or(|shared| shared.kind == PluginKind::Instrument) {
+            builder.register::<PluginNotePorts>();
+        }
     }
 }
 
-impl DefaultPluginFactory for MimiumPlugin {
-    fn get_descriptor() -> PluginDescriptor {
-        use clack_plugin::plugin::features::*;
-
-        PluginDescriptor::new("org.mimium.mimium-audio-plugin", "Mimium Audio Plugin")
-            .with_features([SYNTHESIZER, STEREO, INSTRUMENT])
-    }
-
-    fn new_shared(_host: HostSharedHandle<'_>) -> Result<Self::Shared<'_>, PluginError> {
+impl MimiumPlugin {
+    fn new_shared(kind: PluginKind) -> MimiumPluginShared {
         let knobs = Arc::new(KnobBank::new());
         let notes = Arc::new(NoteBank::new());
         let global_settings = load_global_settings();
         ensure_default_library();
-        let source = mimium::DEFAULT_SOURCE.to_string();
+        let source = kind.default_source().to_string();
         let (pending_program, compile_feedback) = match compile_program(
             &source,
             Arc::clone(&knobs),
@@ -90,7 +88,8 @@ impl DefaultPluginFactory for MimiumPlugin {
             }
         };
 
-        Ok(MimiumPluginShared {
+        MimiumPluginShared {
+            kind,
             current_source: Arc::new(Mutex::new(source)),
             compile_feedback: Arc::new(Mutex::new(compile_feedback)),
             knobs,
@@ -101,17 +100,17 @@ impl DefaultPluginFactory for MimiumPlugin {
             pending_host_callback: Arc::new(AtomicBool::new(false)),
             state_dirty: Arc::new(AtomicBool::new(false)),
             global_settings: Arc::new(Mutex::new(global_settings)),
-        })
+        }
     }
 
     fn new_main_thread<'a>(
         host: HostMainThreadHandle<'a>,
-        shared: &'a Self::Shared<'a>,
-    ) -> Result<Self::MainThread<'a>, PluginError> {
+        shared: &'a MimiumPluginShared,
+    ) -> MimiumPluginMainThread<'a> {
         let host_params = host.get_extension::<HostParams>();
         let host_state = host.get_extension::<HostState>();
         let host_timer = host.get_extension::<HostTimer>();
-        Ok(MimiumPluginMainThread {
+        MimiumPluginMainThread {
             shared,
             gui: None,
             host,
@@ -119,11 +118,12 @@ impl DefaultPluginFactory for MimiumPlugin {
             host_state,
             host_timer,
             ui_timer_id: None,
-        })
+        }
     }
 }
 
 pub struct MimiumPluginShared {
+    pub(crate) kind: PluginKind,
     pub(crate) current_source: Arc<Mutex<String>>,
     pub(crate) compile_feedback: Arc<Mutex<CompileFeedback>>,
     pub(crate) knobs: Arc<KnobBank>,
@@ -329,11 +329,11 @@ impl PluginStateImpl for MimiumPluginMainThread<'_> {
 
 impl PluginAudioPortsImpl for MimiumPluginMainThread<'_> {
     fn count(&mut self, is_input: bool) -> u32 {
-        if is_input { 1 } else { 1 }
+        u32::from(!is_input || self.shared.kind == PluginKind::Effect)
     }
 
-    fn get(&mut self, index: u32, _is_input: bool, writer: &mut AudioPortInfoWriter) {
-        if index == 0 {
+    fn get(&mut self, index: u32, is_input: bool, writer: &mut AudioPortInfoWriter) {
+        if index < self.count(is_input) {
             writer.set(&AudioPortInfo {
                 id: ClapId::new(0),
                 name: b"main",
@@ -345,6 +345,4 @@ impl PluginAudioPortsImpl for MimiumPluginMainThread<'_> {
         }
     }
 }
-
-clack_export_entry!(SinglePluginEntry<MimiumPlugin>);
 

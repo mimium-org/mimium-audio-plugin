@@ -13,6 +13,8 @@ pub struct MimiumPluginAudioProcessor<'a> {
     shared: &'a MimiumPluginShared,
     host: HostAudioProcessorHandle<'a>,
     runtime: Option<WasmDspRuntime>,
+    /// What `runtime` was built from.
+    program: Option<mimium::PreparedProgram>,
     notes: NoteTracker,
     sample_time: u64,
     sample_rate: f64,
@@ -33,6 +35,7 @@ impl<'a> PluginAudioProcessor<'a, MimiumPluginShared, MimiumPluginMainThread<'a>
             shared,
             host,
             runtime: None,
+            program: None,
             notes: NoteTracker::new(Arc::clone(&shared.notes)),
             sample_time: 0,
             sample_rate: audio_config.sample_rate,
@@ -41,6 +44,16 @@ impl<'a> PluginAudioProcessor<'a, MimiumPluginShared, MimiumPluginMainThread<'a>
         };
         processor.try_swap_runtime();
         Ok(processor)
+    }
+
+    /// Hands the program to the next audio processor. Hosts deactivate and activate the plugin again, for example to
+    /// change the sample rate.
+    fn deactivate(self, main_thread: &mut MimiumPluginMainThread<'a>) {
+        if let Ok(mut pending) = main_thread.shared.pending_program.lock() {
+            if pending.is_none() {
+                *pending = self.program;
+            }
+        }
     }
 
     fn process(
@@ -187,9 +200,10 @@ impl MimiumPluginAudioProcessor<'_> {
             return;
         };
 
-        match mimium::build_runtime(program, &self.shared.notes, self.sample_rate) {
+        match mimium::build_runtime(&program, &self.shared.notes, self.sample_rate) {
             Ok(runtime) => {
                 self.runtime = Some(runtime);
+                self.program = Some(program);
                 self.sample_time = 0;
             }
             Err(error) => {

@@ -2,7 +2,10 @@ use clack_extensions::gui::{GuiSize, Window};
 use clack_plugin::prelude::PluginError;
 use raw_window_handle::{HandleError, HasWindowHandle, RawWindowHandle, WindowHandle};
 use serde_json::Value;
+use std::cell::OnceCell;
 use std::process::Command;
+use std::rc::{Rc, Weak};
+use std::sync::{Arc, Mutex};
 use url::Url;
 use wry::{NewWindowResponse, WebView, WebViewBuilder};
 
@@ -30,7 +33,7 @@ pub struct EmbeddedWebviewConfig {
 }
 
 pub struct EmbeddedWebviewGui {
-    webview: WebView,
+    webview: Rc<WebView>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -89,9 +92,12 @@ impl UrlOrigin {
 }
 
 impl EmbeddedWebviewGui {
+    /// The messages that `ipc_handler` puts into `replies` go to the page at once. Hosts may not call the plugin back
+    /// while it is inactive, and the editor would stay empty.
     pub fn new<F>(
         parent: Window<'_>,
         config: &EmbeddedWebviewConfig,
+        replies: Arc<Mutex<Vec<String>>>,
         ipc_handler: F,
     ) -> Result<Self, PluginError>
     where
@@ -100,6 +106,10 @@ impl EmbeddedWebviewGui {
         let parent_handle = PluginParentWindow::from_clap_window(&parent)
             .ok_or(PluginError::Message("Unsupported window type"))?;
         let navigation_policy = NavigationPolicy::from_config(config);
+
+        // The handler exists before the webview does.
+        let own_webview: Rc<OnceCell<Weak<WebView>>> = Rc::default();
+        let reply_webview = Rc::clone(&own_webview);
 
         let mut builder = WebViewBuilder::new()
             .with_ipc_handler(move |request| {
@@ -114,6 +124,12 @@ impl EmbeddedWebviewGui {
                 }
                 if let Ok(message) = serde_json::from_str::<Value>(body) {
                     ipc_handler(message);
+                    if let Some(webview) = reply_webview.get().and_then(Weak::upgrade) {
+                        let messages = replies.lock().map(|mut queue| std::mem::take(&mut *queue));
+                        for message in messages.unwrap_or_default() {
+                            send_message(&webview, &message);
+                        }
+                    }
                 }
             })
             .with_navigation_handler({
@@ -142,6 +158,8 @@ impl EmbeddedWebviewGui {
             .build_as_child(&parent_handle)
             .map_err(|_| PluginError::Message("Failed to create webview"))?;
 
+        let webview = Rc::new(webview);
+        let _ = own_webview.set(Rc::downgrade(&webview));
         Ok(Self { webview })
     }
 
@@ -152,10 +170,23 @@ impl EmbeddedWebviewGui {
         });
     }
 
-    pub fn evaluate_script(&self, script: &str) -> Result<(), String> {
-        self.webview
-            .evaluate_script(script)
-            .map_err(|error| error.to_string())
+    pub fn send_message(&self, json: &str) {
+        send_message(&self.webview, json);
+    }
+}
+
+fn send_message(webview: &WebView, json: &str) {
+    let Ok(payload_literal) = serde_json::to_string(json) else {
+        eprintln!("[mimium] failed to encode ui message payload");
+        return;
+    };
+
+    let js = format!(
+        "(() => {{ const handler = window.__onPluginMessage; if (!handler) return; try {{ handler(JSON.parse({payload_literal})); }} catch (error) {{ console.error('mimium ui message parse failed', error); }} }})();"
+    );
+
+    if let Err(error) = webview.evaluate_script(&js) {
+        eprintln!("[mimium] webview evaluate_script failed: {error}");
     }
 }
 

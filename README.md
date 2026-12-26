@@ -1,6 +1,19 @@
 # mimium-audio-plugin
 
-This is a CLAP plugin built with Rust, Clack, and Wry. You edit mimium source code in a Monaco editor running in a webview, then compile and run it on the audio thread via the mimium-rs Wasm JIT backend.
+These are CLAP plugins built with Rust, Clack, and Wry. You edit mimium source code in a Monaco editor running in a webview, then compile and run it on the audio thread via the mimium-rs Wasm JIT backend.
+
+## Plugins
+
+One binary has two plugins, so every format and installer has both. They differ only in their ports, start program and examples (`plugin/src/entry.rs`):
+
+| | Mimium Audio Plugin | Mimium Audio Plugin FX |
+|---|---|---|
+| Use | Instrument | Audio effect |
+| Input | Notes, see `midi_note_mono!` | Stereo audio, as `dsp(input:(float,float))` |
+| ID | `org.mimium.mimium-audio-plugin` | `org.mimium.mimium-audio-plugin-fx` |
+| Audio Unit | `aumu Mclp Mimi` | `aufx Mcfx Mimi` |
+
+A program for the other plugin compiles too, but gets silence, or no notes.
 
 ## Structure
 
@@ -29,9 +42,9 @@ The plugin embeds the mimium standard library and writes it to `~/.mimium/lib` w
 
 ### Notes from the host
 
-`midi_note_mono!(channel, default_pitch, default_velocity)` returns the current note of a MIDI channel (0 to 15) as a record `{pitch, velocity}`, both from 0 to 127. The arguments are number literals. The interface is that of `mimium-midi`, so programs for the `mimium` command work here too; `set_midi_port` does nothing, since the host chooses the port.
+In the instrument, `midi_note_mono!(channel, default_pitch, default_velocity)` returns the current note of a MIDI channel (0 to 15) as a record `{pitch, velocity}`, both from 0 to 127. The arguments are number literals. The interface is that of `mimium-midi`, so programs for the `mimium` command work here too; `set_midi_port` does nothing, since the host chooses the port.
 
-Each channel has one note at a time: the last key pressed sounds, and the velocity becomes 0 when that key is released. See `plugin/examples/midi_synth.mmm`.
+Each channel has one note at a time: the last key pressed sounds, and the velocity becomes 0 when that key is released. See `plugin/examples/instrument/midi_synth.mmm`.
 
 ## Packaging
 
@@ -66,6 +79,8 @@ Example:
 
 - `export CLAP_WRAPPER_ROOT=/path/to/clap-wrapper`
 
+Use the commit in `CLAP_WRAPPER_COMMIT` in [package-installers.yml](.github/workflows/package-installers.yml). CMake corrects a source file of clap-wrapper, and stops if that part of the file has changed.
+
 ### Notes for loading in clap-host
 
 - `clap-host` can load CLAP format only (not VST3).
@@ -78,12 +93,25 @@ The installer build workflow is defined in [package-installers.yml](.github/work
 
 - Windows: builds `.msi` and installs into `Common Files\CLAP\Mimium Audio Plugin` and `Common Files\VST3`. The VST3 loads the installed CLAP, so the CLAP is always installed.
 - macOS (Apple silicon only): builds `.pkg`, and a package that uninstalls it. It installs into `/Library/Audio/Plug-Ins/CLAP`, `/Library/Audio/Plug-Ins/VST3`, and `/Library/Audio/Plug-Ins/Components`
-- The macOS workflow signs when Apple certificates are provided, and runs notarize + staple when notarization secrets are configured. Without certificates the bundles are signed ad hoc
+- The macOS workflow signs when Apple certificates are provided. Without certificates the bundles are signed ad hoc
+- Only releases are notarized and stapled, when the notarization secrets are configured. macOS blocks the packages of other runs after a download, until you allow them in System Settings > Privacy & Security
+
+### Making a release
+
+1. Set the new version in `plugin/Cargo.toml` and merge it into `main`
+2. Tag that commit on `main` with `v` and the version, and push the tag: `git tag v0.1.0 && git push origin v0.1.0`
+3. The workflow builds and notarizes the installers, and puts them into a draft release. Look through it and publish it on GitHub
+
+The workflow stops at once if the tag and the version differ. If Apple does not answer in time, the macOS job fails: use "Re-run failed jobs" later, which also makes the draft. A tag that is not on `main` builds installers without a release.
+
+### Building an installer locally
 
 To build an installer locally, [install Kompou](https://github.com/cocotone/kompou/blob/main/docs/install.md) and run, after `xtask package --release --all-formats`:
 
 - macOS: `MIMIUM_PLUGIN_VERSION=0.1.0 kompou build packaging/installer.ts --target pkg -o plugin.pkg`
 - Windows (PowerShell): `$env:MIMIUM_PLUGIN_VERSION = "0.1.0"; kompou build packaging/installer.ts -o plugin.msi`
+
+### Secrets
 
 Secrets used for macOS signing and notarization:
 

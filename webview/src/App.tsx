@@ -30,21 +30,6 @@ self.MonacoEnvironment = {
 registerMimiumLanguage();
 registerThemes();
 
-const DEFAULT_SOURCE = `let twopi = 6.283185307179586
-
-fn phasor(freq: float) {
-  (self + freq / samplerate) % 1.0
-}
-
-fn dsp() {
-  let left_freq = Control!("Left Freq", 220.0)
-  let right_freq = Control!("Right Freq", 330.0)
-  let gain = Control!("Gain", 0.18)
-  let left = sin(phasor(left_freq) * twopi) * gain
-  let right = sin(phasor(right_freq) * twopi) * gain
-  (left, right)
-}`;
-
 const DEFAULT_KNOBS = Array.from({ length: 8 }, (_, index) => ({
   index,
   name: `Knob ${index + 1}`,
@@ -55,7 +40,7 @@ const DEFAULT_KNOBS = Array.from({ length: 8 }, (_, index) => ({
 
 const LOGO_URL = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(logoSvg)}`;
 function App() {
-  const [source, setSourceText] = useState(DEFAULT_SOURCE);
+  const [source, setSourceText] = useState("");
   const [isDrawerOpen, setIsDrawerOpen] = useState(true);
   const [isExamplesOpen, setIsExamplesOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
