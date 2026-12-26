@@ -1,6 +1,6 @@
 # Mimium Audio Plugin
 
-Write your own synths and effects in your DAW, with [mimium](https://mimium.org/en), a programming language for sound and music. Type the code in the plugin window, press ▶, and hear it.
+Write your own synths and effects in your DAW, with [mimium](https://mimium.org/en), a programming language for sound and music. Type the code in the plugin window and hear it, without a gap in the sound.
 
 ![The plugin window with the code of a synth above eight knobs](docs/images/instrument.png)
 
@@ -26,18 +26,27 @@ Intel Macs are not supported.
 
 1. Put **Mimium Audio Plugin** on an instrument track and open its window
 2. Play some notes. You hear the synth whose code is in the editor
-3. Click **☰** and choose another example
-4. Press **▶** to run it. Changes to the code, and examples you choose, only sound after you press ▶
+3. Click **☰** and choose another example. Examples that sound by themselves start when your DAW plays
+4. Change the code. While your DAW is stopped, it compiles when you stop typing. While your DAW plays, press **⌘Enter** (**Ctrl+Enter** on Windows) to hear the change
 5. Turn the knobs at the bottom, or automate them in your DAW
 
 | Button | |
 |---|---|
 | **☰** | Examples |
-| **▶** | Compile the code and run it |
 | **⚙** | Settings, with the folder of the mimium library, and the version |
 | **▼** | Hide or show the knobs |
 
 If the code has a mistake, a message appears at the top right and the last working program keeps playing. Your code and knobs are saved with the DAW project.
+
+### When it sounds
+
+| Program | While the DAW plays | While the DAW is stopped |
+|---|---|---|
+| Synth that sounds by itself | Sounds, from the beginning each time you start | Silent |
+| Synth with `midi_note_mono!` | Sounds, from the beginning each time you start | Sounds when your DAW sends notes, so when you monitor the track |
+| Effect | Always runs | Always runs, so that echoes can fade out |
+
+A changed program takes over the sound where the last one was: oscillators keep their phase and echoes go on, as with the `mimium` command.
 
 ## Write a synth
 
@@ -65,7 +74,7 @@ fn dsp() {
 ```
 
 - `midi_note_mono!(channel, pitch, velocity)` gives the note that is playing on a MIDI channel, counted from 0. The other two numbers apply until the first note. `note.pitch` and `note.velocity` go from 0 to 127, and the velocity is 0 when no key is down. It plays one note at a time: the last key pressed.
-- Give `note.velocity` a name with `let` before you compare it, as above. With mimium 4.1.1, `note.velocity > 0.0` gives a wrong result.
+- Give `note.velocity` a name with `let` before you compare it, as above. With mimium 4.1.4, `note.velocity > 0.0` gives a wrong result.
 - Programs for the `mimium` command work here too. `set_midi_port` does nothing, since your DAW sends the notes.
 - `use` takes functions from the [mimium library](https://mimium.org/en/docs/user_guide/library/), which comes with the plugin.
 

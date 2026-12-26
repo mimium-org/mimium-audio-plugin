@@ -38,6 +38,8 @@ pub struct KnobBank {
     names: Mutex<[String; KNOB_COUNT]>,
     /// Of the current program, which has the limits in its code too.
     ranges: Mutex<[KnobRange; KNOB_COUNT]>,
+    /// The knobs with a name from the current program, and not from the user.
+    claimed: Mutex<[bool; KNOB_COUNT]>,
 }
 
 impl KnobBank {
@@ -46,6 +48,7 @@ impl KnobBank {
             values: array::from_fn(|_| AtomicU64::new(KnobRange::UNUSED.initial.to_bits())),
             names: Mutex::new(array::from_fn(|index| format!("Knob {}", index + 1))),
             ranges: Mutex::new([KnobRange::UNUSED; KNOB_COUNT]),
+            claimed: Mutex::new([false; KNOB_COUNT]),
         }
     }
 
@@ -67,16 +70,31 @@ impl KnobBank {
     }
 
     /// Takes the controls of a compiled program. A knob starts at the initial value when it gets another control,
-    /// and follows a change of the initial value as long as nobody has moved it.
-    pub fn assign(&self, names: &[String; KNOB_COUNT], ranges: &[KnobRange; KNOB_COUNT]) {
+    /// and follows a change of the initial value as long as nobody has moved it. A knob that the program before had,
+    /// but not this one, loses its name.
+    pub fn assign(
+        &self,
+        names: &[String; KNOB_COUNT],
+        ranges: &[KnobRange; KNOB_COUNT],
+        claimed: &[bool; KNOB_COUNT],
+    ) {
         let current = self.snapshot_names();
+        let mut names = names.clone();
+        if let Ok(mut before) = self.claimed.lock() {
+            for index in 0..KNOB_COUNT {
+                if before[index] && !claimed[index] {
+                    names[index] = normalize_name(index, "");
+                }
+            }
+            *before = *claimed;
+        }
         for index in 0..KNOB_COUNT {
             let same_control = current[index].eq_ignore_ascii_case(&names[index]);
             if !same_control || self.value(index) == self.range(index).initial {
                 self.set_value(index, ranges[index].initial);
             }
         }
-        self.set_names(names.clone());
+        self.set_names(names);
         if let Ok(mut current) = self.ranges.lock() {
             *current = *ranges;
         }
@@ -109,6 +127,9 @@ impl KnobBank {
 
         if let Ok(mut names) = self.names.lock() {
             names[index] = normalize_name(index, &name);
+        }
+        if let Ok(mut claimed) = self.claimed.lock() {
+            claimed[index] = false;
         }
     }
 
@@ -253,7 +274,20 @@ mod tests {
         let mut ranges = [KnobRange::UNUSED; KNOB_COUNT];
         names[0] = name.to_string();
         ranges[0] = KnobRange { min: 0.0, max, initial };
-        knobs.assign(&names, &ranges);
+        let mut claimed = [false; KNOB_COUNT];
+        claimed[0] = true;
+        knobs.assign(&names, &ranges, &claimed);
+    }
+
+    #[test]
+    fn a_knob_without_a_control_loses_its_name() {
+        let knobs = KnobBank::new();
+        assign(&knobs, "Gain", 1.0, 0.2);
+        knobs.set_name(1, "Mine".to_string());
+        let nothing = [KnobRange::UNUSED; KNOB_COUNT];
+        knobs.assign(&knobs.snapshot_names(), &nothing, &[false; KNOB_COUNT]);
+        assert_eq!((knobs.name(0).as_str(), knobs.value(0)), ("Knob 1", 0.5));
+        assert_eq!(knobs.name(1), "Mine");
     }
 
     #[test]

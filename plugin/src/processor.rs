@@ -1,23 +1,28 @@
+use crate::entry::PluginKind;
 use crate::mimium;
 use crate::notes::NoteTracker;
 use crate::params::param_index_from_id;
+use crate::playback::{host_plays, Playback};
+use crate::swap::{self, Programs};
 use crate::{MimiumPluginMainThread, MimiumPluginShared};
 use clack_extensions::params::PluginAudioProcessorParams;
 use clack_plugin::events::spaces::CoreEventSpace;
 use clack_plugin::prelude::*;
 use mimium_lang::runtime::wasm::engine::WasmDspRuntime;
 use mimium_lang::runtime::{DspRuntime, Time};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 pub struct MimiumPluginAudioProcessor<'a> {
     shared: &'a MimiumPluginShared,
     host: HostAudioProcessorHandle<'a>,
     runtime: Option<WasmDspRuntime>,
-    /// What `runtime` was built from.
-    program: Option<mimium::PreparedProgram>,
+    /// What `runtime` runs.
+    program: Option<Arc<mimium::PreparedProgram>>,
+    programs: Programs,
+    playback: Playback,
     notes: NoteTracker,
     sample_time: u64,
-    sample_rate: f64,
     input_left_cache: Vec<f32>,
     input_right_cache: Vec<f32>,
 }
@@ -27,47 +32,49 @@ impl<'a> PluginAudioProcessor<'a, MimiumPluginShared, MimiumPluginMainThread<'a>
 {
     fn activate(
         host: HostAudioProcessorHandle<'a>,
-        _main_thread: &mut MimiumPluginMainThread<'a>,
+        main_thread: &mut MimiumPluginMainThread<'a>,
         shared: &'a MimiumPluginShared,
         audio_config: PluginAudioConfiguration,
     ) -> Result<Self, PluginError> {
-        let mut processor = Self {
+        let program = shared.program.lock().ok().and_then(|program| program.clone());
+        let (programs, runtime) = Programs::new(program.as_ref(), &shared.notes, audio_config.sample_rate);
+        main_thread.programs = Some(programs.clone());
+        let mut playback = Playback::new(audio_config.sample_rate);
+        if let Some(program) = &program {
+            playback.set_program(shared.kind, program.plays_notes);
+        }
+        Ok(Self {
             shared,
             host,
-            runtime: None,
-            program: None,
+            runtime,
+            program,
+            programs,
+            playback,
             notes: NoteTracker::new(Arc::clone(&shared.notes)),
             sample_time: 0,
-            sample_rate: audio_config.sample_rate,
             input_left_cache: Vec::new(),
             input_right_cache: Vec::new(),
-        };
-        processor.try_swap_runtime();
-        Ok(processor)
+        })
     }
 
-    /// Hands the program to the next audio processor. Hosts deactivate and activate the plugin again, for example to
-    /// change the sample rate.
     fn deactivate(self, main_thread: &mut MimiumPluginMainThread<'a>) {
-        if let Ok(mut pending) = main_thread.shared.pending_program.lock() {
-            if pending.is_none() {
-                *pending = self.program;
-            }
-        }
+        main_thread.shared.playing.store(false, Ordering::SeqCst);
+        main_thread.programs = None;
     }
 
     fn process(
         &mut self,
-        _process: Process,
+        process: Process,
         mut audio: Audio,
         events: Events,
     ) -> Result<ProcessStatus, PluginError> {
-        self.try_swap_runtime();
+        self.try_swap_program();
+        self.follow_host(host_plays(process.transport));
 
         if self
             .shared
             .pending_host_callback
-            .swap(false, std::sync::atomic::Ordering::SeqCst)
+            .swap(false, Ordering::SeqCst)
         {
             self.host.request_callback();
         }
@@ -120,6 +127,7 @@ impl<'a> PluginAudioProcessor<'a, MimiumPluginShared, MimiumPluginMainThread<'a>
                             had_param_updates = true;
                         }
                     }
+                    Some(CoreEventSpace::Transport(transport)) => self.follow_host(host_plays(Some(transport))),
                     Some(event) => self.notes.handle_event(&event),
                     None => {}
                 }
@@ -138,15 +146,16 @@ impl<'a> PluginAudioProcessor<'a, MimiumPluginShared, MimiumPluginMainThread<'a>
                     .copied()
                     .unwrap_or_default() as f64;
 
-                let (out_left, out_right) = if let Some(runtime) = self.runtime.as_mut() {
+                let gain = self.playback.next_gain(self.notes.is_key_held());
+                let (out_left, out_right) = if let (Some(runtime), Some(gain)) = (self.runtime.as_mut(), gain) {
                     runtime.set_input(&[in_left, in_right]);
                     runtime.run_dsp(Time(self.sample_time));
                     self.sample_time = self.sample_time.saturating_add(1);
 
                     let output = runtime.get_output(2);
                     (
-                        output.get(0).copied().unwrap_or_default() as f32,
-                        output.get(1).copied().unwrap_or_default() as f32,
+                        (output.get(0).copied().unwrap_or_default() * gain) as f32,
+                        (output.get(1).copied().unwrap_or_default() * gain) as f32,
                     )
                 } else {
                     (0.0, 0.0)
@@ -161,7 +170,15 @@ impl<'a> PluginAudioProcessor<'a, MimiumPluginShared, MimiumPluginMainThread<'a>
             self.host.request_callback();
         }
 
-        Ok(ProcessStatus::ContinueIfNotQuiet)
+        // An instrument is quiet until the host plays, and has to hear of that.
+        Ok(match self.shared.kind {
+            PluginKind::Instrument => ProcessStatus::Continue,
+            PluginKind::Effect => ProcessStatus::ContinueIfNotQuiet,
+        })
+    }
+
+    fn stop_processing(&mut self) {
+        self.follow_host(false);
     }
 
     fn reset(&mut self) {
@@ -195,28 +212,38 @@ impl PluginAudioProcessorParams for MimiumPluginAudioProcessor<'_> {
 }
 
 impl MimiumPluginAudioProcessor<'_> {
-    fn try_swap_runtime(&mut self) {
-        let Some(program) = self.take_pending_program() else {
-            return;
-        };
-
-        match mimium::build_runtime(&program, &self.shared.notes, self.sample_rate) {
-            Ok(runtime) => {
-                self.runtime = Some(runtime);
-                self.program = Some(program);
-                self.sample_time = 0;
-            }
-            Err(error) => {
-                eprintln!("failed to build mimium runtime: {error}");
-            }
+    fn try_swap_program(&mut self) {
+        if let Some(program) = self.programs.try_swap(&mut self.runtime) {
+            self.playback.set_program(self.shared.kind, program.plays_notes);
+            self.program = Some(program);
         }
     }
 
-    fn take_pending_program(&self) -> Option<mimium::PreparedProgram> {
-        self.shared
-            .pending_program
-            .try_lock()
-            .ok()
-            .and_then(|mut pending| pending.take())
+    fn follow_host(&mut self, plays: bool) {
+        if plays == self.playback.is_playing() {
+            return;
+        }
+        let starts_over = self.playback.set_playing(plays);
+        if starts_over && self.sample_time > 0 {
+            self.start_over();
+        }
+        self.shared.playing.store(plays, Ordering::SeqCst);
+        // Compiles changes that waited for the end, and tells the editor.
+        self.host.request_callback();
+    }
+
+    fn start_over(&mut self) {
+        let Some(program) = &self.program else {
+            return;
+        };
+        match self.programs.fresh_runtime(program) {
+            Ok(runtime) => {
+                if let Some(old) = self.runtime.replace(runtime) {
+                    swap::discard(old);
+                }
+                self.sample_time = 0;
+            }
+            Err(error) => eprintln!("[mimium] failed to start the program over: {error}"),
+        }
     }
 }

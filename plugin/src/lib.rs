@@ -1,10 +1,11 @@
 use crate::entry::PluginKind;
-use crate::gui::{queue_editor_state, queue_knob_state, MimiumPluginGui};
+use crate::gui::{queue_compile_result, queue_knob_state, queue_transport, MimiumPluginGui};
 use crate::mimium::{compile_program, CompileFeedback};
 use crate::notes::NoteBank;
 use crate::params::KnobBank;
 use crate::processor::MimiumPluginAudioProcessor;
 use crate::settings::{ensure_default_library, load_global_settings};
+use crate::swap::Programs;
 use clack_extensions::audio_ports::{
     AudioPortFlags, AudioPortInfo, AudioPortInfoWriter, AudioPortType, PluginAudioPorts,
     PluginAudioPortsImpl,
@@ -27,11 +28,14 @@ mod gui;
 mod mimium;
 mod notes;
 mod params;
+mod playback;
 mod processor;
 mod settings;
 mod stdlib;
+mod swap;
 mod webview_gui;
 
+const MAX_SOURCE_BYTES: usize = 512 * 1024;
 const MAX_PERSISTED_STATE_BYTES: usize = 1024 * 1024;
 
 pub struct MimiumPlugin;
@@ -65,15 +69,19 @@ impl MimiumPlugin {
         let global_settings = load_global_settings();
         ensure_default_library();
         let source = kind.default_source().to_string();
-        let (pending_program, compile_feedback) = match compile_program(
+        let (program, compile_feedback) = match compile_program(
             &source,
             Arc::clone(&knobs),
             Some(global_settings.library_path.as_str()),
         ) {
             Ok(program) => {
-                knobs.assign(&program.resolved_knob_names, &program.resolved_knob_ranges);
+                knobs.assign(
+                    &program.resolved_knob_names,
+                    &program.resolved_knob_ranges,
+                    &program.claimed_knobs,
+                );
                 (
-                    Some(program),
+                    Some(Arc::new(program)),
                     CompileFeedback::success("Compiled initial mimium program."),
                 )
             }
@@ -90,15 +98,17 @@ impl MimiumPlugin {
 
         MimiumPluginShared {
             kind,
+            compiled_source: Arc::new(Mutex::new(source.clone())),
             current_source: Arc::new(Mutex::new(source)),
             compile_feedback: Arc::new(Mutex::new(compile_feedback)),
             knobs,
             notes,
-            pending_program: Arc::new(Mutex::new(pending_program)),
+            program: Arc::new(Mutex::new(program)),
             pending_compile_results: Arc::new(Mutex::new(Vec::new())),
             pending_ui_messages: Arc::new(Mutex::new(Vec::new())),
             pending_host_callback: Arc::new(AtomicBool::new(false)),
             state_dirty: Arc::new(AtomicBool::new(false)),
+            playing: Arc::new(AtomicBool::new(false)),
             global_settings: Arc::new(Mutex::new(global_settings)),
         }
     }
@@ -118,25 +128,81 @@ impl MimiumPlugin {
             host_state,
             host_timer,
             ui_timer_id: None,
+            was_playing: false,
+            programs: None,
         }
     }
 }
 
+#[derive(Clone)]
 pub struct MimiumPluginShared {
     pub(crate) kind: PluginKind,
     pub(crate) current_source: Arc<Mutex<String>>,
+    /// The last source that went to the compiler, also if it had errors.
+    pub(crate) compiled_source: Arc<Mutex<String>>,
     pub(crate) compile_feedback: Arc<Mutex<CompileFeedback>>,
     pub(crate) knobs: Arc<KnobBank>,
     pub(crate) notes: Arc<NoteBank>,
-    pub(crate) pending_program: Arc<Mutex<Option<mimium::PreparedProgram>>>,
+    /// The last one that compiled.
+    pub(crate) program: Arc<Mutex<Option<Arc<mimium::PreparedProgram>>>>,
     pub(crate) pending_compile_results: Arc<Mutex<Vec<mimium::CompileTaskResult>>>,
     pub(crate) pending_ui_messages: Arc<Mutex<Vec<String>>>,
     pub(crate) pending_host_callback: Arc<AtomicBool>,
     pub(crate) state_dirty: Arc<AtomicBool>,
+    /// Whether the host plays, from the audio thread.
+    pub(crate) playing: Arc<AtomicBool>,
     pub(crate) global_settings: Arc<Mutex<settings::GlobalSettings>>,
 }
 
 impl PluginShared<'_> for MimiumPluginShared {}
+
+impl MimiumPluginShared {
+    /// Compiles the code in the editor. The result comes to `on_main_thread`.
+    pub(crate) fn compile_current_source(&self) {
+        let source = self.current_source.lock().map(|source| source.clone()).unwrap_or_default();
+        if let Ok(mut compiled) = self.compiled_source.lock() {
+            compiled.clone_from(&source);
+        }
+        let library_path = self
+            .global_settings
+            .lock()
+            .map(|settings| settings.library_path.clone())
+            .unwrap_or_default();
+        let queued = if source.len() > MAX_SOURCE_BYTES {
+            Err(format!(
+                "Source is too large ({} bytes, limit {MAX_SOURCE_BYTES} bytes).",
+                source.len()
+            ))
+        } else {
+            mimium::enqueue_compile_task(
+                source.clone(),
+                Arc::clone(&self.knobs),
+                Some(library_path),
+                Arc::clone(&self.pending_compile_results),
+                Arc::clone(&self.pending_host_callback),
+            )
+        };
+        if let Err(error) = queued {
+            let feedback = CompileFeedback::error(error);
+            if let Ok(mut current) = self.compile_feedback.lock() {
+                *current = feedback.clone();
+            }
+            queue_compile_result(&self.pending_ui_messages, &source, &feedback);
+            self.pending_host_callback.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// Compiles changes of the code, but not while the host plays: they could be half done.
+    pub(crate) fn compile_changes_while_stopped(&self) {
+        let changed = match (self.current_source.lock(), self.compiled_source.lock()) {
+            (Ok(current), Ok(compiled)) => *current != *compiled,
+            _ => false,
+        };
+        if changed && !self.playing.load(Ordering::SeqCst) {
+            self.compile_current_source();
+        }
+    }
+}
 
 pub struct MimiumPluginMainThread<'a> {
     pub(crate) shared: &'a MimiumPluginShared,
@@ -146,32 +212,52 @@ pub struct MimiumPluginMainThread<'a> {
     pub(crate) host_state: Option<HostState>,
     pub(crate) host_timer: Option<HostTimer>,
     pub(crate) ui_timer_id: Option<TimerId>,
+    was_playing: bool,
+    /// While the plugin is active.
+    pub(crate) programs: Option<Programs>,
+}
+
+impl MimiumPluginMainThread<'_> {
+    fn run_program(&self, program: mimium::PreparedProgram) {
+        let program = Arc::new(program);
+        if let Some(programs) = &self.programs {
+            programs.request_swap(&program);
+        }
+        if let Ok(mut current) = self.shared.program.lock() {
+            *current = Some(program);
+        }
+    }
 }
 
 impl<'a> PluginMainThread<'a, MimiumPluginShared> for MimiumPluginMainThread<'a> {
     fn on_main_thread(&mut self) {
+        let playing = self.shared.playing.load(Ordering::SeqCst);
+        if playing != self.was_playing {
+            self.was_playing = playing;
+            queue_transport(&self.shared.pending_ui_messages, playing);
+            self.shared.compile_changes_while_stopped();
+        }
+
         if let Ok(mut results) = self.shared.pending_compile_results.lock() {
             for result in results.drain(..) {
                 if let Some(program) = result.program {
                     self.shared
                         .knobs
-                        .assign(&program.resolved_knob_names, &program.resolved_knob_ranges);
+                        .assign(&program.resolved_knob_names, &program.resolved_knob_ranges, &program.claimed_knobs);
                     if let Some(params) = self.host_params {
                         params.rescan(
                             &mut self.host,
                             ParamRescanFlags::INFO | ParamRescanFlags::VALUES | ParamRescanFlags::TEXT,
                         );
                     }
-                    if let Ok(mut pending) = self.shared.pending_program.lock() {
-                        *pending = Some(program);
-                    }
+                    self.run_program(program);
                 }
 
                 if let Ok(mut feedback) = self.shared.compile_feedback.lock() {
                     *feedback = result.feedback.clone();
                 }
 
-                queue_editor_state(&self.shared.pending_ui_messages, &result.source, &result.feedback);
+                queue_compile_result(&self.shared.pending_ui_messages, &result.source, &result.feedback);
                 queue_knob_state(&self.shared.pending_ui_messages, &self.shared.knobs);
             }
         }
@@ -288,6 +374,9 @@ impl PluginStateImpl for MimiumPluginMainThread<'_> {
         if let Ok(mut current) = self.shared.current_source.lock() {
             *current = source.clone();
         }
+        if let Ok(mut compiled) = self.shared.compiled_source.lock() {
+            compiled.clone_from(&source);
+        }
 
         let library_path = self
             .shared
@@ -304,10 +393,8 @@ impl PluginStateImpl for MimiumPluginMainThread<'_> {
             Ok(program) => {
                 self.shared
                     .knobs
-                    .assign(&program.resolved_knob_names, &program.resolved_knob_ranges);
-                if let Ok(mut pending) = self.shared.pending_program.lock() {
-                    *pending = Some(program);
-                }
+                    .assign(&program.resolved_knob_names, &program.resolved_knob_ranges, &program.claimed_knobs);
+                self.run_program(program);
                 CompileFeedback::success("Loaded and compiled saved state.")
             }
             Err(error) => CompileFeedback::error(format!(

@@ -1,10 +1,10 @@
 use crate::entry::PluginKind;
 use crate::examples;
-use crate::mimium::{self, CompileFeedback};
+use crate::mimium::CompileFeedback;
 use crate::params::{KnobBank, KNOB_COUNT};
 use crate::settings::{plugin_about_info, save_global_settings, AboutInfo, GlobalSettings};
 use crate::webview_gui::{EmbeddedWebviewConfig, EmbeddedWebviewGui};
-use crate::{MimiumPluginMainThread, MimiumPluginShared};
+use crate::{MimiumPluginMainThread, MimiumPluginShared, MAX_SOURCE_BYTES};
 use arboard::Clipboard;
 use clack_extensions::gui::*;
 use clack_plugin::prelude::*;
@@ -12,7 +12,6 @@ use serde::Serialize;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-const MAX_SOURCE_BYTES: usize = 512 * 1024;
 const MAX_PENDING_UI_MESSAGES: usize = 512;
 
 const GUI_CONFIG: EmbeddedWebviewConfig = EmbeddedWebviewConfig {
@@ -29,6 +28,15 @@ enum PluginMessage {
         source: String,
         ok: bool,
         message: String,
+    },
+    /// Without the effect of `EditorState` on the text, since the user may have typed on.
+    CompileResult {
+        source: String,
+        ok: bool,
+        message: String,
+    },
+    Transport {
+        playing: bool,
     },
     ClipboardReadResult {
         request_id: String,
@@ -79,7 +87,7 @@ impl MimiumPluginGui {
     ) -> Result<Self, PluginError> {
         let current_source = Arc::clone(&shared.current_source);
         let compile_feedback = Arc::clone(&shared.compile_feedback);
-        let pending_compile_results = Arc::clone(&shared.pending_compile_results);
+        let compiler = shared.clone();
         let pending_ui_messages = Arc::clone(&shared.pending_ui_messages);
         let pending_host_callback = Arc::clone(&shared.pending_host_callback);
         let state_dirty = Arc::clone(&shared.state_dirty);
@@ -126,50 +134,12 @@ impl MimiumPluginGui {
                     state_dirty.store(true, Ordering::SeqCst);
                 }
                 Some("compile_source") => {
-                    eprintln!("[mimium] IPC compile_source received");
-                    let source = current_source.lock().map(|value| value.clone()).unwrap_or_default();
-
-                    if source.len() > MAX_SOURCE_BYTES {
-                        let feedback = CompileFeedback::error(format!(
-                            "Source is too large ({} bytes, limit {} bytes).",
-                            source.len(),
-                            MAX_SOURCE_BYTES
-                        ));
-                        if let Ok(mut state) = compile_feedback.lock() {
-                            *state = feedback.clone();
-                        }
-                        queue_editor_state(&pending_ui_messages, &source, &feedback);
-                        request_host_callback(&pending_host_callback);
-                        return;
-                    }
-
-                    let library_path = global_settings
-                        .lock()
-                        .map(|settings| settings.library_path.clone())
-                        .unwrap_or_default();
-
-                    let queue_result = mimium::enqueue_compile_task(
-                        source.clone(),
-                        Arc::clone(&knobs),
-                        Some(library_path),
-                        Arc::clone(&pending_compile_results),
-                        Arc::clone(&pending_host_callback),
-                    );
-
-                    if let Err(error) = queue_result {
-                        let feedback = CompileFeedback::error(error);
-                        if let Ok(mut state) = compile_feedback.lock() {
-                            *state = feedback.clone();
-                        }
-                        queue_editor_state(&pending_ui_messages, &source, &feedback);
+                    // "automatic" when the user has only stopped typing.
+                    if msg.get("automatic").and_then(|value| value.as_bool()).unwrap_or(false) {
+                        compiler.compile_changes_while_stopped();
                     } else {
-                        if let Ok(mut state) = compile_feedback.lock() {
-                            *state = CompileFeedback::success(
-                                "Compile job accepted. Waiting for worker result.",
-                            );
-                        }
+                        compiler.compile_current_source();
                     }
-
                     request_host_callback(&pending_host_callback);
                 }
                 Some("request_state") => {
@@ -181,6 +151,7 @@ impl MimiumPluginGui {
                             CompileFeedback::error("Failed to read plugin state.".to_string())
                         });
                     queue_editor_state(&pending_ui_messages, &source, &feedback);
+                    queue_transport(&pending_ui_messages, compiler.playing.load(Ordering::SeqCst));
                     queue_knob_state(&pending_ui_messages, &knobs);
                     queue_global_settings(&pending_ui_messages, &global_settings);
                     queue_example_list(&pending_ui_messages, kind);
@@ -274,7 +245,7 @@ impl MimiumPluginGui {
                     state_dirty.store(true, Ordering::SeqCst);
 
                     let feedback = CompileFeedback::success(
-                        "Loaded example source. Press Compile to apply.",
+                        "Loaded example source.",
                     );
 
                     if let Ok(mut state) = compile_feedback.lock() {
@@ -284,6 +255,7 @@ impl MimiumPluginGui {
                     queue_editor_state(&pending_ui_messages, &source, &feedback);
                     queue_knob_state(&pending_ui_messages, &knobs);
                     queue_example_list(&pending_ui_messages, kind);
+                    compiler.compile_current_source();
                     request_host_callback(&pending_host_callback);
                 }
                 Some("clipboard_write") => {
@@ -407,6 +379,26 @@ pub(crate) fn queue_editor_state(
         ok: feedback.ok,
         message: feedback.message.clone(),
     }) {
+        push_ui_message(queue, json);
+    }
+}
+
+pub(crate) fn queue_compile_result(
+    queue: &std::sync::Mutex<Vec<String>>,
+    source: &str,
+    feedback: &CompileFeedback,
+) {
+    if let Ok(json) = serde_json::to_string(&PluginMessage::CompileResult {
+        source: source.to_string(),
+        ok: feedback.ok,
+        message: feedback.message.clone(),
+    }) {
+        push_ui_message(queue, json);
+    }
+}
+
+pub(crate) fn queue_transport(queue: &std::sync::Mutex<Vec<String>>, playing: bool) {
+    if let Ok(json) = serde_json::to_string(&PluginMessage::Transport { playing }) {
         push_ui_message(queue, json);
     }
 }

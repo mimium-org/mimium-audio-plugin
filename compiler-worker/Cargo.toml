@@ -6,7 +6,8 @@ edition = "2021"
 
 [dependencies]
 base64 = "0.22"
-mimium-lang = "4.1.1"
-mimium-plugin-macros = "4.1.1"
+mimium-lang = "4.1.4"
+mimium-plugin-macros = "4.1.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+state-tree = "4.1.4"
