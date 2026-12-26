@@ -128,6 +128,7 @@ impl MimiumPlugin {
             host_state,
             host_timer,
             ui_timer_id: None,
+            gui_scale: 1.0,
             was_playing: false,
             programs: None,
         }
@@ -212,6 +213,7 @@ pub struct MimiumPluginMainThread<'a> {
     pub(crate) host_state: Option<HostState>,
     pub(crate) host_timer: Option<HostTimer>,
     pub(crate) ui_timer_id: Option<TimerId>,
+    pub(crate) gui_scale: f64,
     was_playing: bool,
     /// While the plugin is active.
     pub(crate) programs: Option<Programs>,
