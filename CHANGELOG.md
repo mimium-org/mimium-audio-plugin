@@ -2,6 +2,11 @@
 
 What changes for users of the plugins in each version. Add new changes to the version at the top.
 
+## 1.0.2 - Unreleased
+
+- Copy, cut and paste work in the editor when the plugin is in an FX chain of REAPER on macOS. Before, Cmd+X cut the whole plugin
+- Pasting into the search box of the editor no longer pastes into the code
+
 ## 1.0.1 - 2026-12-26
 
 The first release, with mimium 4.1.5.

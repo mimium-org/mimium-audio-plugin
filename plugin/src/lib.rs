@@ -25,6 +25,8 @@ use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+#[cfg(target_os = "macos")]
+mod command_keys;
 mod entry;
 mod examples;
 mod gui;

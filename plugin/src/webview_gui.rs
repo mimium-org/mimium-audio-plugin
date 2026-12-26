@@ -39,6 +39,8 @@ pub struct EmbeddedWebviewConfig {
 
 pub struct EmbeddedWebviewGui {
     webview: Rc<WebView>,
+    #[cfg(target_os = "macos")]
+    _command_keys: crate::command_keys::CommandKeys,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -192,10 +194,19 @@ impl EmbeddedWebviewGui {
 
         #[cfg(target_os = "macos")]
         keep_at_top(&webview);
+        #[cfg(target_os = "macos")]
+        let _command_keys = {
+            use wry::WebViewExtMacOS;
+            crate::command_keys::CommandKeys::new(&webview.webview())
+        };
 
         let webview = Rc::new(webview);
         let _ = own_webview.set(Rc::downgrade(&webview));
-        Ok(Self { webview })
+        Ok(Self {
+            webview,
+            #[cfg(target_os = "macos")]
+            _command_keys,
+        })
     }
 
     pub fn resize(&self, size: GuiSize) {

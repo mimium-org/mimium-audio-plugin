@@ -236,9 +236,12 @@ function App() {
       return true;
     };
 
+    // Only in the code. The search box is part of the editor too, and has to copy and paste its own text.
+    const IN_CODE = "editorTextFocus";
+
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyC, () => {
       writeSelectionToClipboard();
-    });
+    }, IN_CODE);
 
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyX, () => {
       const selection = editor.getSelection();
@@ -249,13 +252,13 @@ function App() {
       if (writeSelectionToClipboard()) {
         editor.executeEdits("clipboard-cut", [{ range: selection, text: "" }]);
       }
-    });
+    }, IN_CODE);
 
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyV, () => {
       const requestId = `paste-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       pendingPasteRequestId = requestId;
       requestClipboardRead(requestId);
-    });
+    }, IN_CODE);
 
     requestState();
     requestGlobalSettings();
