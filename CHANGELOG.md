@@ -2,7 +2,7 @@
 
 What changes for users of the plugins in each version. Add new changes to the version at the top.
 
-## 1.0.1 - Unreleased
+## 1.0.1 - 2026-12-26
 
 The first release, with mimium 4.1.5.
 
@@ -14,6 +14,7 @@ The first release, with mimium 4.1.5.
 - Changes to the code take over without a gap in the sound. They compile while the DAW is stopped, or with Cmd+Enter (Ctrl+Enter on Windows) while it plays
 - `Control!` connects a value to one of eight knobs, which start at the value in the code and can be automated
 - Compile errors show the reason, and the line where mimium knows it
+- **Edit with AI** shares the program as a file, so that AI agents and other editors can change it while it runs
 
 ### Installers
 
