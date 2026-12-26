@@ -1,126 +1,109 @@
-# mimium-audio-plugin
+# Mimium Audio Plugin
 
-These are CLAP plugins built with Rust, Clack, and Wry. You edit mimium source code in a Monaco editor running in a webview, then compile and run it on the audio thread via the mimium-rs Wasm JIT backend.
+Write your own synths and effects in your DAW, with [mimium](https://mimium.org/en), a programming language for sound and music. Type the code in the plugin window, press ▶, and hear it.
 
-## Plugins
+![The plugin window with the code of a synth above eight knobs](docs/images/instrument.png)
 
-One binary has two plugins, so every format and installer has both. They differ only in their ports, start program and examples (`plugin/src/entry.rs`):
+You get two plugins, as VST3, CLAP and Audio Unit (macOS):
 
-| | Mimium Audio Plugin | Mimium Audio Plugin FX |
+| Plugin | Use it on | What it does at first |
 |---|---|---|
-| Use | Instrument | Audio effect |
-| Input | Notes, see `midi_note_mono!` | Stereo audio, as `dsp(input:(float,float))` |
-| ID | `org.mimium.mimium-audio-plugin` | `org.mimium.mimium-audio-plugin-fx` |
-| Audio Unit | `aumu Mclp Mimi` | `aufx Mcfx Mimi` |
+| **Mimium Audio Plugin** | an instrument track | plays a simple synth from MIDI notes |
+| **Mimium Audio Plugin FX** | an audio track, as an insert effect | passes the sound through, with a gain knob |
 
-A program for the other plugin compiles too, but gets silence, or no notes.
+## Install
 
-## Structure
+Download the installer from [Releases](https://github.com/mimium-org/mimium-audio-plugin/releases), run it, and rescan the plug-ins in your DAW.
 
-- `plugin/`: CLAP plugin implementation (Rust)
-- `webview/`: UI built with Vite + React + Monaco
-- `xtask/`: helper command for building packaged plugin artifacts
-- `packaging/clap-wrapper/`: CMake configuration for clap-wrapper
-- `packaging/installer.ts`: definition of the Windows and macOS installers, for [Kompou](https://github.com/cocotone/kompou)
+| | Needs | Installer | To uninstall |
+|---|---|---|---|
+| **macOS** | macOS 13 or later on Apple silicon | `.pkg` | Run the `Uninstall` package from the same release |
+| **Windows** | 64-bit Windows | `.msi` | Settings > Apps |
 
-## Development
+Intel Macs are not supported.
 
-1. Start the webview dev server:
-   - `cd webview && pnpm dev`
-2. Build the Rust side:
-   - `cargo build`
+## First steps
 
-In debug builds, the GUI points to `http://localhost:5173`.
+1. Put **Mimium Audio Plugin** on an instrument track and open its window
+2. Play some notes. You hear the synth whose code is in the editor
+3. Click **☰** and choose another example
+4. Press **▶** to run it. Changes to the code, and examples you choose, only sound after you press ▶
+5. Turn the knobs at the bottom, or automate them in your DAW
 
-### mimium standard library
+| Button | |
+|---|---|
+| **☰** | Examples |
+| **▶** | Compile the code and run it |
+| **⚙** | Settings, with the folder of the mimium library, and the version |
+| **▼** | Hide or show the knobs |
 
-The plugin embeds the mimium standard library and writes it to `~/.mimium/lib` when that folder is missing or empty. `plugin/build.rs` fetches it with `git` from the `mimium-rs` tag of the `mimium-lang` version in `Cargo.lock`, so the first build needs a network connection. To build offline, or with a library of your own, set `MIMIUM_LIB_DIR` to a local copy of the `lib` folder of `mimium-rs`.
+If the code has a mistake, a message appears at the top right and the last working program keeps playing. Your code and knobs are saved with the DAW project.
 
-### Knobs
+## Write a synth
 
-`Control!("name", initial_value)` reads one of the 8 knobs, which the host can automate. The initial value is a constant. A knob goes from 0 to 1 when the initial value is at least 0 and below 1. Other ranges are those of `mimium-guitools`: the initial value plus or minus its size, at least 1, so `220.0` goes from 0 to 440.
+`dsp` runs for every sample and returns the left and right output. This is the synth in the picture above:
 
-### Notes from the host
+```rust
+use osc::saw
+use env::adsr
+use filter::lowpass
+use core::midi_to_hz
 
-In the instrument, `midi_note_mono!(channel, default_pitch, default_velocity)` returns the current note of a MIDI channel (0 to 15) as a record `{pitch, velocity}`, both from 0 to 127. The arguments are number literals. The interface is that of `mimium-midi`, so programs for the `mimium` command work here too; `set_midi_port` does nothing, since the host chooses the port.
+fn dsp() {
+  let cutoff = Control!("Cutoff", 2000.0)
+  let release = Control!("Release", 0.3)
+  let gain = Control!("Gain", 0.3)
 
-Each channel has one note at a time: the last key pressed sounds, and the velocity becomes 0 when that key is released. See `plugin/examples/instrument/midi_synth.mmm`.
+  let note = midi_note_mono!(0.0, 69.0, 0.0)
+  let velocity = note.velocity
+  let gate = if (velocity > 0.0) 1.0 else 0.0
+  let amp = adsr(0.01, 0.2, 0.7, release, gate) * gain
 
-## Packaging
+  let out = lowpass(saw(midi_to_hz(note.pitch), 0.0), cutoff, 1.0) * amp
+  (out, out)
+}
+```
 
-Build `.clap`:
+- `midi_note_mono!(channel, pitch, velocity)` gives the note that is playing on a MIDI channel, counted from 0. The other two numbers apply until the first note. `note.pitch` and `note.velocity` go from 0 to 127, and the velocity is 0 when no key is down. It plays one note at a time: the last key pressed.
+- Give `note.velocity` a name with `let` before you compare it, as above. With mimium 4.1.1, `note.velocity > 0.0` gives a wrong result.
+- Programs for the `mimium` command work here too. `set_midi_port` does nothing, since your DAW sends the notes.
+- `use` takes functions from the [mimium library](https://mimium.org/en/docs/user_guide/library/), which comes with the plugin.
 
-- `cargo run -p xtask -- package --release`
+## Write an effect
 
-The output is placed at `target/package/release/Mimium Audio Plugin.clap`. On Windows, keep `mimium-compiler-worker.exe` in the same folder as the `.clap`.
+In **Mimium Audio Plugin FX**, `dsp` also receives the left and right input:
 
-Build `.vst3` via `clap-wrapper`:
+```rust
+fn dsp(input:(float,float)) {
+  let gain = Control!("Gain", 0.5)
+  let (left, right) = input
+  (left * gain, right * gain)
+}
+```
 
-- `cargo run -p xtask -- package --release --format vst3`
+Code for a synth is silent here when it waits for notes, and code for an effect is silent in the instrument, which has no audio input.
 
-Build `.component` (AUv2) on macOS:
+The `echo` example goes further:
 
-- `cargo run -p xtask -- package --release --format au`
+![The effect plugin with the code of an echo](docs/images/effect.png)
 
-Build `.clap` and `.vst3` together:
+## Add knobs
 
-- `cargo run -p xtask -- package --release --all-formats`
+`Control!("name", start)` connects a value in your code to one of the eight knobs. The start value also sets the range:
 
-On macOS, `--all-formats` builds `.clap`, `.vst3`, and `.component` together.
+| Start value | Range | Example |
+|---|---|---|
+| From 0 up to, but not including, 1 | 0 to 1 | `Control!("Gain", 0.3)` |
+| 1 or more | 0 to twice the start value | `Control!("Cutoff", 2000.0)` goes from 0 to 4000 |
 
-### clap-wrapper location
+A negative start value goes as far down as up: `-2.0` goes from -4 to 0, and the distance is at least 1. Write the start value as a number, not as a calculation.
 
-`xtask` looks for `clap-wrapper` in this order:
+## Learn more
 
-1. Environment variable `CLAP_WRAPPER_ROOT`
-2. `third_party/clap-wrapper`
+- [Learn mimium](https://mimium.org/en/docs/): the language and its library
+- [Report a problem](https://github.com/mimium-org/mimium-audio-plugin/issues)
+- [Build the plugin yourself](docs/development.md): for developers
 
-Example:
+## License
 
-- `export CLAP_WRAPPER_ROOT=/path/to/clap-wrapper`
-
-Use the commit in `CLAP_WRAPPER_COMMIT` in [package-installers.yml](.github/workflows/package-installers.yml). CMake corrects a source file of clap-wrapper, and stops if that part of the file has changed.
-
-### Notes for loading in clap-host
-
-- `clap-host` can load CLAP format only (not VST3).
-- Use `target/package/release/Mimium Audio Plugin.clap` as the file to load.
-- `target/wrapper-stage/release/Mimium Audio Plugin.clap` is an internal staging bundle for clap-wrapper. Passing it to `clap-host` can cause `The shared library was not found.`.
-
-## GitHub Actions Packaging
-
-The installer build workflow is defined in [package-installers.yml](.github/workflows/package-installers.yml).
-
-- Windows: builds `.msi` and installs into `Common Files\CLAP\Mimium Audio Plugin` and `Common Files\VST3`. The VST3 loads the installed CLAP, so the CLAP is always installed.
-- macOS (Apple silicon only): builds `.pkg`, and a package that uninstalls it. It installs into `/Library/Audio/Plug-Ins/CLAP`, `/Library/Audio/Plug-Ins/VST3`, and `/Library/Audio/Plug-Ins/Components`
-- The macOS workflow signs when Apple certificates are provided. Without certificates the bundles are signed ad hoc
-- Only releases are notarized and stapled, when the notarization secrets are configured. macOS blocks the packages of other runs after a download, until you allow them in System Settings > Privacy & Security
-
-### Making a release
-
-1. Set the new version in `Cargo.toml` and merge it into `main`
-2. Tag that commit on `main` with `v` and the version, and push the tag: `git tag v1.0.1 && git push origin v1.0.1`
-3. The workflow builds and notarizes the installers, and puts them into a draft release. Look through it and publish it on GitHub
-
-The workflow stops at once if the tag and the version differ. If Apple does not answer in time, the macOS job fails: use "Re-run failed jobs" later, which also makes the draft. A tag that is not on `main` builds installers without a release.
-
-### Building an installer locally
-
-To build an installer locally, [install Kompou](https://github.com/cocotone/kompou/blob/main/docs/install.md) and run, after `xtask package --release --all-formats`:
-
-- macOS: `MIMIUM_PLUGIN_VERSION=1.0.1 kompou build packaging/installer.ts --target pkg -o plugin.pkg`
-- Windows (PowerShell): `$env:MIMIUM_PLUGIN_VERSION = "1.0.1"; kompou build packaging/installer.ts -o plugin.msi`
-
-### Secrets
-
-Secrets used for macOS signing and notarization:
-
-- `APPLE_CERTIFICATES_P12_BASE64`
-- `APPLE_CERTIFICATES_P12_PASSWORD`
-- `APPLE_APPLICATION_SIGNING_IDENTITY`
-- `APPLE_INSTALLER_SIGNING_IDENTITY`
-- `APPLE_NOTARY_APPLE_ID`
-- `APPLE_NOTARY_TEAM_ID`
-- `APPLE_NOTARY_PASSWORD`
-
-The Apple `.p12` is expected to include both `Developer ID Application` and `Developer ID Installer` certificates.
+[Mozilla Public License 2.0](LICENSE)
