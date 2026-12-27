@@ -79,6 +79,12 @@ Use the commit in `CLAP_WRAPPER_COMMIT` in [package-installers.yml](../.github/w
 - Use `target/package/release/Mimium Audio Plugin.clap` as the file to load.
 - `target/wrapper-stage/release/Mimium Audio Plugin.clap` is an internal staging bundle for clap-wrapper. Passing it to `clap-host` can cause `The shared library was not found.`.
 
+## Tests
+
+- `cargo test --workspace`, after `pnpm build` in `webview`, since the plugin includes the page
+
+[test.yml](../.github/workflows/test.yml) runs these on macOS and Windows for every pull request. The tests that open the editor in a window on Windows need a release build, so only the packaging workflow runs them.
+
 ## GitHub Actions Packaging
 
 The installer build workflow is defined in [package-installers.yml](../.github/workflows/package-installers.yml).

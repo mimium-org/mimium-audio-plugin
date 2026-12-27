@@ -1,0 +1,61 @@
+name: Test
+
+on:
+  pull_request:
+  # Also keeps a cache that all pull requests can use.
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Unit tests (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-26
+          - name: Windows
+            os: windows-2022
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: webview/pnpm-lock.yaml
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      # The plugin includes the page when it compiles. This also checks the types of the page.
+      - name: Build the webview
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+        working-directory: webview
+
+      # The tests that open a window on Windows need a release build, and run in package-installers.yml.
+      - name: Run the unit tests
+        run: cargo test --locked --workspace
