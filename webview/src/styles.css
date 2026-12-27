@@ -348,6 +348,17 @@ body,
   color: #ffd8dd;
 }
 
+.error-line {
+  background: #ff8f9b1f;
+}
+
+/* Monaco divides a message into several elements, so there is no margin here. */
+.monaco-editor .view-line .error-line-message {
+  color: #ff9ca7;
+  font-size: 0.85em;
+  font-style: italic;
+}
+
 .compile-float {
   position: absolute;
   z-index: 5;

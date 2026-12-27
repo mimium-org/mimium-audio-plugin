@@ -1,7 +1,7 @@
 use crate::entry::PluginKind;
 use crate::examples;
 use crate::live_session::{SessionCommand, SessionReport};
-use crate::mimium::CompileFeedback;
+use crate::mimium::{CompileFeedback, ErrorMarker};
 use crate::params::{KnobBank, KNOB_COUNT};
 use crate::settings::{plugin_about_info, save_global_settings, AboutInfo, GlobalSettings};
 use crate::webview_gui::{EmbeddedWebviewConfig, EmbeddedWebviewGui};
@@ -29,12 +29,14 @@ enum PluginMessage {
         source: String,
         ok: bool,
         message: String,
+        markers: Vec<ErrorMarker>,
     },
     /// Without the effect of `EditorState` on the text, since the user may have typed on.
     CompileResult {
         source: String,
         ok: bool,
         message: String,
+        markers: Vec<ErrorMarker>,
     },
     Transport {
         playing: bool,
@@ -174,12 +176,7 @@ impl MimiumPluginGui {
                 }
                 Some("request_state") => {
                     let source = current_source.lock().map(|value| value.clone()).unwrap_or_default();
-                    let feedback = compile_feedback
-                        .lock()
-                        .map(|value| value.clone())
-                        .unwrap_or_else(|_| {
-                            CompileFeedback::error("Failed to read plugin state.".to_string())
-                        });
+                    let feedback = compiler.feedback_for(&source);
                     queue_editor_state(&pending_ui_messages, &source, &feedback);
                     queue_transport(&pending_ui_messages, compiler.playing.load(Ordering::SeqCst));
                     queue_knob_state(&pending_ui_messages, &knobs);
@@ -355,6 +352,7 @@ impl MimiumPluginGui {
             source: source.to_string(),
             ok: feedback.ok,
             message: feedback.message.clone(),
+            markers: feedback.markers.clone(),
         }) {
             self.send_raw_message(&json);
         }
@@ -421,6 +419,7 @@ pub(crate) fn queue_editor_state(
         source: source.to_string(),
         ok: feedback.ok,
         message: feedback.message.clone(),
+        markers: feedback.markers.clone(),
     }) {
         push_ui_message(queue, json);
     }
@@ -435,6 +434,7 @@ pub(crate) fn queue_compile_result(
         source: source.to_string(),
         ok: feedback.ok,
         message: feedback.message.clone(),
+        markers: feedback.markers.clone(),
     }) {
         push_ui_message(queue, json);
     }
@@ -641,12 +641,7 @@ impl<'a> PluginGuiImpl for MimiumPluginMainThread<'a> {
                 .lock()
                 .map(|value| value.clone())
                 .unwrap_or_default();
-            let feedback = self
-                .shared
-                .compile_feedback
-                .lock()
-                .map(|value| value.clone())
-                .unwrap_or_else(|_| CompileFeedback::error("Failed to read plugin state."));
+            let feedback = self.shared.feedback_for(&source);
             gui.send_editor_state(&source, &feedback);
             gui.send_knob_state(self.shared);
             gui.send_global_settings(self.shared);
