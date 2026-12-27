@@ -3,6 +3,7 @@ import * as monaco from "monaco-editor";
 import { DawKnob } from "./components/DawKnob";
 import logoSvg from "../assets/mimium_logo_slant.svg?raw";
 import { LANGUAGE_ID, registerMimiumLanguage } from "./editor/language";
+import { ErrorHighlights } from "./editor/errors";
 import { registerThemes } from "./editor/themes";
 import {
   type AiSession,
@@ -129,6 +130,7 @@ function App() {
     });
 
     editorRef.current = editor;
+    const errorHighlights = new ErrorHighlights(editor);
 
     let dragAnchor: monaco.Position | null = null;
 
@@ -194,6 +196,7 @@ function App() {
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
       sendSource(editor.getValue());
       setCompileError(null);
+      errorHighlights.clear();
       setCompileStatus("pending");
       compileSource(false);
     });
@@ -203,6 +206,7 @@ function App() {
       lastSentSourceRef.current = text;
       const before = editor.getValue();
       if (text !== before) {
+        errorHighlights.clear();
         isReplacingText = true;
         replace();
         isReplacingText = false;
@@ -328,6 +332,7 @@ function App() {
         setCompiledSource(message.source);
         setCompileError(message.ok ? null : message.message);
         setCompileStatus(message.ok ? "ok" : "error");
+        errorHighlights.show(message.source, message.markers);
         return;
       }
 
@@ -377,6 +382,7 @@ function App() {
           editor.setSelection(selection);
         }
       });
+      errorHighlights.show(message.source, message.markers);
     });
 
     return () => {

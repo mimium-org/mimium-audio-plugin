@@ -1,6 +1,7 @@
 mod errors;
 mod midi;
 
+use crate::errors::{CompileError, Marker};
 use crate::midi::{float, number, MidiSystemPlugin};
 use base64::Engine;
 use mimium_lang::ast::Expr;
@@ -33,6 +34,8 @@ struct CompileRequest {
 struct CompileResponse {
     ok: bool,
     message: String,
+    /// The places of the errors in the source.
+    markers: Vec<Marker>,
     wasm_base64: Option<String>,
     io_channels: Option<SerializableIoChannelInfo>,
     ext_fns: Vec<SerializableExtFunTypeInfo>,
@@ -326,7 +329,7 @@ fn mimium_type_to_wire_valtype(ty: &Type) -> SerializableWasmValType {
     }
 }
 
-fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
+fn compile(req: CompileRequest) -> Result<CompileResponse, CompileError> {
     let _lib_path_guard = EnvVarGuard::set("MIMIUM_LIB_PATH", req.library_path.as_deref());
 
     let mut initial_names = req.initial_knob_names;
@@ -368,14 +371,16 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
             "Control! labels exceeded {} knobs: {}",
             KNOB_COUNT,
             compile_result.overflow_labels.join(", ")
-        ));
+        )
+        .into());
     }
 
     if !compile_result.invalid_labels.is_empty() {
         return Err(format!(
             "Control! takes a constant number as its initial value: {}",
             compile_result.invalid_labels.join(", ")
-        ));
+        )
+        .into());
     }
 
     let (midi_errors, plays_notes) = ctx
@@ -389,7 +394,7 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
         })
         .unwrap_or_default();
     if !midi_errors.is_empty() {
-        return Err(midi_errors);
+        return Err(midi_errors.into());
     }
 
     let ext_fns = wasm_output
@@ -409,6 +414,7 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
     Ok(CompileResponse {
         ok: true,
         message: "Compiled in isolated process.".to_string(),
+        markers: Vec::new(),
         wasm_base64: Some(base64::engine::general_purpose::STANDARD.encode(wasm_output.bytes)),
         io_channels: wasm_output.io_channels.map(|io| SerializableIoChannelInfo {
             input: io.input,
@@ -424,10 +430,12 @@ fn compile(req: CompileRequest) -> Result<CompileResponse, String> {
 }
 
 impl CompileResponse {
-    fn error(message: String) -> Self {
+    fn error(error: impl Into<CompileError>) -> Self {
+        let CompileError { message, markers } = error.into();
         Self {
             ok: false,
             message,
+            markers,
             wasm_base64: None,
             io_channels: None,
             ext_fns: Vec::new(),

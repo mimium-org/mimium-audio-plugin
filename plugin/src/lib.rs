@@ -95,9 +95,7 @@ impl MimiumPlugin {
                 eprintln!("failed to compile default mimium source: {error}");
                 (
                     None,
-                    CompileFeedback::error(format!(
-                        "Initial program failed to compile: {error}"
-                    )),
+                    CompileFeedback::failed_with("Initial program failed to compile", error),
                 )
             }
         };
@@ -214,6 +212,19 @@ impl MimiumPluginShared {
         if let Ok(mut finished) = self.finished_compile.lock() {
             *finished = (source.to_string(), feedback.clone());
         }
+    }
+
+    /// The last result, to show it with `source`. The places of its errors are only right in the code that it is about.
+    pub(crate) fn feedback_for(&self, source: &str) -> CompileFeedback {
+        let mut feedback = self
+            .compile_feedback
+            .lock()
+            .map(|feedback| feedback.clone())
+            .unwrap_or_else(|_| CompileFeedback::error("Failed to read plugin state."));
+        if !self.finished_compile.lock().is_ok_and(|finished| finished.0 == source) {
+            feedback.markers.clear();
+        }
+        feedback
     }
 
     pub(crate) fn source(&self) -> String {
@@ -562,9 +573,7 @@ impl PluginStateImpl for MimiumPluginMainThread<'_> {
                 self.run_program(program);
                 CompileFeedback::success("Loaded and compiled saved state.")
             }
-            Err(error) => CompileFeedback::error(format!(
-                "Loaded source from saved state, but compilation failed: {error}"
-            )),
+            Err(error) => CompileFeedback::failed_with("Loaded source from saved state, but compilation failed", error),
         };
 
         self.shared.finish_compile(&source, &feedback);

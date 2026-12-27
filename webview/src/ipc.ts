@@ -65,18 +65,31 @@ export type AiSession = {
   error: string | null;
 };
 
+// Lines and columns count from 1, as in Monaco.
+export type ErrorMarker = {
+  message: string;
+  start_line: number;
+  start_column: number;
+  end_line: number;
+  end_column: number;
+};
+
 export type PluginMessage =
   | {
       type: "editor_state";
       source: string;
       ok: boolean;
       message: string;
+      // The errors at a place in `source`. Others are only in `message`.
+      markers: ErrorMarker[];
     }
   | {
       type: "compile_result";
       source: string;
       ok: boolean;
       message: string;
+      // The errors at a place in `source`. Others are only in `message`.
+      markers: ErrorMarker[];
     }
   | {
       type: "transport";

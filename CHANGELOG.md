@@ -4,6 +4,7 @@ What changes for users of the plugins in each version. Add new changes to the ve
 
 ## 1.0.2 - Unreleased
 
+- Compile errors are underlined in the code, with the message at the end of the line
 - Copy, cut and paste work in the editor when the plugin is in an FX chain of REAPER on macOS. Before, Cmd+X cut the whole plugin
 - Pasting into the search box of the editor no longer pastes into the code
 

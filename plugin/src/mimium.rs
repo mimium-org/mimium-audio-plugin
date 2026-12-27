@@ -19,10 +19,38 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::thread;
 
+/// An error at a place in the code, as the worker gives it and the editor takes it.
+#[derive(Clone, Deserialize, Serialize)]
+pub(crate) struct ErrorMarker {
+    message: String,
+    start_line: usize,
+    start_column: usize,
+    end_line: usize,
+    end_column: usize,
+}
+
+pub(crate) struct CompileError {
+    message: String,
+    markers: Vec<ErrorMarker>,
+}
+
+impl From<String> for CompileError {
+    fn from(message: String) -> Self {
+        Self { message, markers: Vec::new() }
+    }
+}
+
+impl std::fmt::Display for CompileError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct CompileFeedback {
     pub(crate) ok: bool,
     pub(crate) message: String,
+    pub(crate) markers: Vec<ErrorMarker>,
 }
 
 impl CompileFeedback {
@@ -30,6 +58,7 @@ impl CompileFeedback {
         Self {
             ok: true,
             message: message.into(),
+            markers: Vec::new(),
         }
     }
 
@@ -37,6 +66,23 @@ impl CompileFeedback {
         Self {
             ok: false,
             message: message.into(),
+            markers: Vec::new(),
+        }
+    }
+
+    pub(crate) fn failed(error: CompileError) -> Self {
+        Self {
+            ok: false,
+            message: error.message,
+            markers: error.markers,
+        }
+    }
+
+    /// With what the user should know before the error.
+    pub(crate) fn failed_with(introduction: &str, error: CompileError) -> Self {
+        Self {
+            message: format!("{introduction}: {error}"),
+            ..Self::failed(error)
         }
     }
 }
@@ -75,7 +121,7 @@ pub(crate) fn compile_program(
     source: &str,
     knobs: Arc<KnobBank>,
     library_path: Option<&str>,
-) -> Result<PreparedProgram, String> {
+) -> Result<PreparedProgram, CompileError> {
     compile_program_subprocess(source, knobs, library_path)
 }
 
@@ -124,7 +170,7 @@ fn run_compile_dispatcher(rx: mpsc::Receiver<CompileTask>) {
             },
             Err(error) => CompileTaskResult {
                 source: task.source,
-                feedback: CompileFeedback::error(error),
+                feedback: CompileFeedback::failed(error),
                 program: None,
             },
         };
@@ -140,7 +186,7 @@ fn compile_program_subprocess(
     source: &str,
     knobs: Arc<KnobBank>,
     library_path: Option<&str>,
-) -> Result<PreparedProgram, String> {
+) -> Result<PreparedProgram, CompileError> {
     let request = WorkerCompileRequest {
         source: source.to_string(),
         library_path: library_path.map(|path| path.to_string()),
@@ -150,7 +196,10 @@ fn compile_program_subprocess(
     let response = worker_pool_request(&request)?;
 
     if !response.ok {
-        return Err(response.message);
+        return Err(CompileError {
+            message: response.message,
+            markers: response.markers,
+        });
     }
 
     let wasm_base64 = response
@@ -557,6 +606,7 @@ struct WorkerCompileRequest {
 struct WorkerCompileResponse {
     ok: bool,
     message: String,
+    markers: Vec<ErrorMarker>,
     wasm_base64: Option<String>,
     io_channels: Option<SerializableIoChannelInfo>,
     ext_fns: Vec<SerializableExtFunTypeInfo>,
