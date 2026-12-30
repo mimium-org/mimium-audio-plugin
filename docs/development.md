@@ -36,7 +36,7 @@ The plugin embeds the mimium standard library and writes it to `~/.mimium/lib` w
 
 `plugin/src/live_session.rs` shares the program of an instance in `~/.mimium/sessions/<plugin>-<id>`. The main thread compares `main.mmm` with the editor every 100 ms and writes `status.json`. A thread only asks the host for these callbacks, since hosts such as the Audio Unit wrapper have no timers.
 
-The guides for agents are in the folder above. `plugin/ai/AGENTS.md` is about the plugin. `coding-mimium.md` is about the language, and `plugin/build.rs` takes it from the same `mimium-rs` tag as the library, so correct the language part there. With `MIMIUM_LIB_DIR`, it comes from `.github/skills` next to that folder. After an update of mimium, check that the examples in `plugin/ai/AGENTS.md` still compile, and whether its notes on mimium 4.1.5 still apply.
+The guides for agents are in the folder above. `plugin/ai/AGENTS.md` is about the plugin. `coding-mimium.md` is about the language, and `plugin/build.rs` takes it from the same `mimium-rs` tag as the library, so correct the language part there. With `MIMIUM_LIB_DIR`, it comes from `.github/skills` next to that folder. After an update of mimium, check that the examples in `plugin/ai/AGENTS.md` still compile, and whether its notes on the limits of mimium still apply.
 
 ## Packaging
 

@@ -129,4 +129,4 @@ fn dsp() {
 
 Functions under `#stage(macro)` in these files are macros: call them with `!`, as in `name!(x)`.
 
-If the message is that mimium gave no reason, take back the last change and make it in smaller steps. Loading a module can also be the cause, as with `drive` in mimium 4.1.5: write such a function yourself.
+If the message is that mimium gave no reason, take back the last change and make it in smaller steps. Loading a module can also be the cause: write such a function yourself.
