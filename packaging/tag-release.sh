@@ -17,13 +17,10 @@ version_pattern=${version//./\\.}
 grep -Eq "^## $version_pattern - [0-9]{4}-[0-9]{2}-[0-9]{2}$" CHANGELOG.md \
   || fail "CHANGELOG.md has no entry for $version with a date"
 
-# After a run that made the tag but did not start the build, the same commit may be used again.
-tagged=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
-if [[ -z "$tagged" ]]; then
-  git tag "$tag"
-  git push --quiet origin "refs/tags/$tag"
-elif [[ "$tagged" != "$(git rev-parse HEAD)" ]]; then
-  fail "$tag already exists on another commit. Set a new version in Cargo.toml"
+if [[ -n "$(git ls-remote origin "refs/tags/$tag")" ]]; then
+  fail "$tag already exists. For a new release, set a new version in Cargo.toml. To build $tag again, run Package Installers on the tag"
 fi
+git tag "$tag"
+git push --quiet origin "refs/tags/$tag"
 
 echo "$tag"
