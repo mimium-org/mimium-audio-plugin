@@ -12,7 +12,6 @@ use mimium_lang::runtime::wasm::engine::{WasmDspRuntime, WasmEngine};
 use mimium_lang::types::{PType, Type};
 use serde::{Deserialize, Serialize};
 use state_tree::tree::StateTreeSkeleton;
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -456,7 +455,7 @@ fn validate_channels(io: Option<IoChannelInfo>) -> Result<(), String> {
 }
 
 fn make_wasm_plugin_fns(knobs: Arc<KnobBank>) -> WasmPluginFnMap {
-    let mut map = HashMap::new();
+    let mut map = WasmPluginFnMap::new();
     map.insert(
         "__get_slider".to_string(),
         Arc::new(move |args: &[f64]| {

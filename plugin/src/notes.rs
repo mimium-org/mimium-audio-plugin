@@ -191,8 +191,8 @@ mod tests {
     /// (pitch, velocity) as a program with `midi_note_mono!(channel, 69, 5)` reads them.
     fn note(map: &WasmPluginFnMap, channel: f64) -> (f64, f64) {
         (
-            map[GET_PITCH_FN](&[channel, 69.0]).unwrap(),
-            map[GET_VELOCITY_FN](&[channel, 5.0]).unwrap(),
+            map.get(GET_PITCH_FN).unwrap()(&[channel, 69.0]).unwrap(),
+            map.get(GET_VELOCITY_FN).unwrap()(&[channel, 5.0]).unwrap(),
         )
     }
 

@@ -9,7 +9,7 @@ use mimium_lang::plugin::{SysPluginSignature, SystemPlugin, SystemPluginFnType, 
 use mimium_lang::string_t;
 use mimium_lang::types::{Type, TypeSchemeId};
 use mimium_plugin_macros::mimium_plugin_fn;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 const GET_SLIDER_FN: &str = "__get_slider";
@@ -151,7 +151,7 @@ impl SystemPlugin for ControlSystemPlugin {
     #[cfg(not(target_arch = "wasm32"))]
     fn freeze_for_wasm(&mut self) -> Option<mimium_lang::runtime::wasm::WasmPluginFnMap> {
         let knobs = Arc::clone(&self.knobs);
-        let mut map = HashMap::new();
+        let mut map = mimium_lang::runtime::wasm::WasmPluginFnMap::new();
         map.insert(
             GET_SLIDER_FN.to_string(),
             Arc::new(move |args: &[f64]| {
