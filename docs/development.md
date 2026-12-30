@@ -97,10 +97,10 @@ The installer build workflow is defined in [package-installers.yml](../.github/w
 ### Making a release
 
 1. Set the new version in `Cargo.toml`, replace `Unreleased` with the date in [CHANGELOG.md](../CHANGELOG.md), and merge both into `main`
-2. Tag that commit on `main` with `v` and the version, and push the tag: `git tag v1.0.2 && git push origin v1.0.2`
-3. The workflow builds and notarizes the installers, and puts them into a draft release. Look through it and publish it on GitHub
+2. Run the [Release](https://github.com/mimium-org/mimium-audio-plugin/actions/workflows/release.yml) workflow on `main`. It tags the latest commit with `v` and the version, and starts the packaging workflow on the tag. Pushing the tag yourself does the same: `git tag v1.0.2 && git push origin v1.0.2`
+3. The packaging workflow builds and notarizes the installers, and puts them into a draft release. Look through it and publish it on GitHub
 
-The workflow stops at once if the tag and the version differ. If Apple does not answer in time, the macOS job fails: use "Re-run failed jobs" later, which also makes the draft. A tag that is not on `main` builds installers without a release.
+The packaging workflow stops at once if the tag and the version differ. If Apple does not answer in time, the macOS job fails: use "Re-run failed jobs" later, which also makes the draft. A tag that is not on `main` builds installers without a release.
 
 ### Building an installer locally
 
