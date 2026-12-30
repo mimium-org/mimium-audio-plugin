@@ -36,7 +36,7 @@ The plugin embeds the mimium standard library and writes it to `~/.mimium/lib` w
 
 `plugin/src/live_session.rs` shares the program of an instance in `~/.mimium/sessions/<plugin>-<id>`. The main thread compares `main.mmm` with the editor every 100 ms and writes `status.json`. A thread only asks the host for these callbacks, since hosts such as the Audio Unit wrapper have no timers.
 
-The guides for agents are in the folder above. `plugin/ai/AGENTS.md` is about the plugin. `coding-mimium.md` is about the language, and `plugin/build.rs` takes it from the same `mimium-rs` tag as the library, so correct the language part there. With `MIMIUM_LIB_DIR`, it comes from `.github/skills` next to that folder. After an update of mimium, check that the examples in `plugin/ai/AGENTS.md` still compile, and whether its notes on mimium 4.1.5 still apply.
+The guides for agents are in the folder above. `plugin/ai/AGENTS.md` is about the plugin. `coding-mimium.md` is about the language, and `plugin/build.rs` takes it from the same `mimium-rs` tag as the library, so correct the language part there. With `MIMIUM_LIB_DIR`, it comes from `.github/skills` next to that folder. After an update of mimium, check that the examples in `plugin/ai/AGENTS.md` still compile, and whether its notes on the limits of mimium still apply.
 
 ## Packaging
 
@@ -97,7 +97,7 @@ The installer build workflow is defined in [package-installers.yml](../.github/w
 ### Making a release
 
 1. Set the new version in `Cargo.toml`, replace `Unreleased` with the date in [CHANGELOG.md](../CHANGELOG.md), and merge both into `main`
-2. Tag that commit on `main` with `v` and the version, and push the tag: `git tag v1.0.1 && git push origin v1.0.1`
+2. Tag that commit on `main` with `v` and the version, and push the tag: `git tag v1.0.2 && git push origin v1.0.2`
 3. The workflow builds and notarizes the installers, and puts them into a draft release. Look through it and publish it on GitHub
 
 The workflow stops at once if the tag and the version differ. If Apple does not answer in time, the macOS job fails: use "Re-run failed jobs" later, which also makes the draft. A tag that is not on `main` builds installers without a release.
@@ -106,8 +106,8 @@ The workflow stops at once if the tag and the version differ. If Apple does not 
 
 To build an installer locally, [install Kompou](https://github.com/cocotone/kompou/blob/main/docs/install.md) and run, after `xtask package --release --all-formats`:
 
-- macOS: `MIMIUM_PLUGIN_VERSION=1.0.1 kompou build packaging/installer.ts --target pkg -o plugin.pkg`
-- Windows (PowerShell): `$env:MIMIUM_PLUGIN_VERSION = "1.0.1"; kompou build packaging/installer.ts -o plugin.msi`
+- macOS: `MIMIUM_PLUGIN_VERSION=1.0.2 kompou build packaging/installer.ts --target pkg -o plugin.pkg`
+- Windows (PowerShell): `$env:MIMIUM_PLUGIN_VERSION = "1.0.2"; kompou build packaging/installer.ts -o plugin.msi`
 
 ### Secrets
 

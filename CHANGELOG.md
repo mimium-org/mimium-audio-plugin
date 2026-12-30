@@ -2,11 +2,22 @@
 
 What changes for users of the plugins in each version. Add new changes to the version at the top.
 
-## 1.0.2 - Unreleased
+## 1.0.2 - 2026-12-31
+
+With mimium 4.2.0.
 
 - Compile errors are underlined in the code, with the message at the end of the line
 - Copy, cut and paste work in the editor when the plugin is in an FX chain of REAPER on macOS. Before, Cmd+X cut the whole plugin
 - Pasting into the search box of the editor no longer pastes into the code
+
+### Changes for programs from 1.0.1
+
+- Importing something that does not exist, such as `use osc::nothing`, is now an error. Before, it was ignored
+- Names from `use` count only in the file or module that has the `use`. If a program used a name that only a library file imported, such as `phasor` after `use drive::*`, add `use osc::phasor`
+- Imports from `drive`, such as `use drive::clamp`, now also work in programs without macros such as `Control!`. Before, they ended the compiler
+- Leaving out a parameter without a default value in a call such as `f({a = 1.0, ..})` is now an error, and default values are filled in correctly
+
+[mimium's own changelog](https://github.com/mimium-org/mimium-rs/blob/v4.2.0/CHANGELOG.md) lists all changes to the language.
 
 ## 1.0.1 - 2026-12-26
 
