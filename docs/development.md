@@ -97,7 +97,7 @@ The installer build workflow is defined in [package-installers.yml](../.github/w
 ### Making a release
 
 1. Set the new version in `Cargo.toml`, replace `Unreleased` with the date in [CHANGELOG.md](../CHANGELOG.md), and merge both into `main`
-2. Tag that commit on `main` with `v` and the version, and push the tag: `git tag v1.0.1 && git push origin v1.0.1`
+2. Tag that commit on `main` with `v` and the version, and push the tag: `git tag v1.0.2 && git push origin v1.0.2`
 3. The workflow builds and notarizes the installers, and puts them into a draft release. Look through it and publish it on GitHub
 
 The workflow stops at once if the tag and the version differ. If Apple does not answer in time, the macOS job fails: use "Re-run failed jobs" later, which also makes the draft. A tag that is not on `main` builds installers without a release.
@@ -106,8 +106,8 @@ The workflow stops at once if the tag and the version differ. If Apple does not 
 
 To build an installer locally, [install Kompou](https://github.com/cocotone/kompou/blob/main/docs/install.md) and run, after `xtask package --release --all-formats`:
 
-- macOS: `MIMIUM_PLUGIN_VERSION=1.0.1 kompou build packaging/installer.ts --target pkg -o plugin.pkg`
-- Windows (PowerShell): `$env:MIMIUM_PLUGIN_VERSION = "1.0.1"; kompou build packaging/installer.ts -o plugin.msi`
+- macOS: `MIMIUM_PLUGIN_VERSION=1.0.2 kompou build packaging/installer.ts --target pkg -o plugin.pkg`
+- Windows (PowerShell): `$env:MIMIUM_PLUGIN_VERSION = "1.0.2"; kompou build packaging/installer.ts -o plugin.msi`
 
 ### Secrets
 

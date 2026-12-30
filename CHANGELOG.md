@@ -2,7 +2,7 @@
 
 What changes for users of the plugins in each version. Add new changes to the version at the top.
 
-## 1.0.2 - 2026-12-30
+## 1.0.2 - 2026-12-31
 
 With mimium 4.2.0.
 
@@ -14,7 +14,7 @@ With mimium 4.2.0.
 
 - Importing something that does not exist, such as `use osc::nothing`, is now an error. Before, it was ignored
 - Names from `use` count only in the file or module that has the `use`. If a program used a name that only a library file imported, such as `phasor` after `use drive::*`, add `use osc::phasor`
-- `use drive::clamp` and other imports from `drive` now work. Before, they ended the compiler
+- Imports from `drive`, such as `use drive::clamp`, now also work in programs without macros such as `Control!`. Before, they ended the compiler
 - Leaving out a parameter without a default value in a call such as `f({a = 1.0, ..})` is now an error, and default values are filled in correctly
 
 [mimium's own changelog](https://github.com/mimium-org/mimium-rs/blob/v4.2.0/CHANGELOG.md) lists all changes to the language.
