@@ -215,6 +215,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: packages
@@ -233,7 +235,14 @@ jobs:
           draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           case "$draft" in
             none)
-              gh release create "$GITHUB_REF_NAME" "${installers[@]}" --draft --verify-tag --generate-notes \
+              ./packaging/release-notes.sh "${GITHUB_REF_NAME#v}" > notes.md
+              # The latest published release. There is none before the first.
+              previous=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+              if [[ -n "$previous" ]]; then
+                printf '\n**Full Changelog**: %s\n' \
+                  "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$previous...$GITHUB_REF_NAME" >> notes.md
+              fi
+              gh release create "$GITHUB_REF_NAME" "${installers[@]}" --draft --verify-tag --notes-file notes.md \
                 --title "Mimium Audio Plugin ${GITHUB_REF_NAME#v}"
               ;;
             true)
