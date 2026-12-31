@@ -13,6 +13,8 @@ if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
     exit 1
   fi
   if git merge-base --is-ancestor HEAD origin/main; then
+    # Without notes, the release would only fail after everything is built.
+    ./packaging/release-notes.sh "$version" > /dev/null
     release=true
   else
     echo "::warning::$GITHUB_REF_NAME is not on main, so this run does not notarize the installer or draft a release"
