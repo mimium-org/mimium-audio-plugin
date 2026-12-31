@@ -1,0 +1,27 @@
+name: Release
+
+# Releases the version in Cargo.toml from main, with a button on the page of this workflow.
+on:
+  workflow_dispatch:
+
+concurrency: release
+
+jobs:
+  tag:
+    name: Tag the version
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the tag
+      actions: write # start package-installers.yml
+    steps:
+      - uses: actions/checkout@v7
+
+      # A tag that is pushed with the token of a workflow starts no other workflow, so this does it.
+      - name: Tag the version and start the packaging
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(./packaging/tag-release.sh)
+          gh workflow run package-installers.yml --ref "$tag"
+          echo "Started [Package Installers]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/workflows/package-installers.yml) for $tag. It ends with a draft release." >> "$GITHUB_STEP_SUMMARY"
